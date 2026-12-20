@@ -17,6 +17,10 @@ This path has no password and no API key.
 
 An imported file moves to `data/linkedin-alerts/imported/`. A file over 2,000,000 characters stays where it is, and so does a file that cannot be read. The command names that file.
 
+## From an AI agent with a mail connector
+
+If your AI CLI has a mail connector (for example a Gmail connector) you do not need a mail app export. Ask it to search your mail for LinkedIn job-alert messages since the last run, and to write each message's text into `data/linkedin-alerts/` as described above: a temporary name first, then renamed to end in `.txt`. Then run `node linkedin-watch.mjs`. The agent only reads your mail; it does not open LinkedIn. Alerts reach this path only if LinkedIn sends them to the mailbox that connector reads, so check which address your LinkedIn account uses.
+
 ## What this does not do
 
 CareerOps does not log into LinkedIn, does not open LinkedIn search, and does not send messages.

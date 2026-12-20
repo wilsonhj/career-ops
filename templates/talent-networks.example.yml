@@ -1,0 +1,38 @@
+# Talent networks as one-time application tracks.
+# Copy to data/talent-networks.yml under your data root and edit.
+# Read by: node talent-networks.mjs
+#
+# These networks vet candidates behind an account, so career-ops does not scan
+# them (CONTRIBUTING.md, Source Indexing Policy, rule 6). You apply once, pass
+# their vetting, keep your profile current, and follow up. Signing up and
+# applying are yours to do on each network's own site.
+#
+# status: not_started | applied | screening | vetted | active | paused | declined | rejected
+# dates:  YYYY-MM-DD
+
+networks:
+  - name: Toptal
+    url: https://www.toptal.com
+    kind: freelance network
+    status: not_started
+    next_step: Read their screening process before applying
+
+  - name: A.Team
+    url: https://www.a.team
+    kind: freelance product teams
+    status: not_started
+
+  - name: Braintrust
+    url: https://www.usebraintrust.com
+    kind: freelance network
+    status: not_started
+
+  - name: Arc.dev
+    url: https://arc.dev
+    kind: remote full-time and freelance
+    status: not_started
+
+  - name: Turing
+    url: https://www.turing.com
+    kind: remote contract
+    status: not_started
