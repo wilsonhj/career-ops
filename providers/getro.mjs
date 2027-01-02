@@ -179,6 +179,12 @@ async function resolveCollectionId(entry, ctx, careersUrl) {
   }, { isValid: (v) => typeof v === 'string' && /^\d+$/.test(v) && /[1-9]/.test(v) });
 }
 
+/** @param {unknown} value */
+function fromCents(value) {
+  const cents = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value;
+  return typeof cents === 'number' && Number.isSafeInteger(cents) && cents > 0 ? cents / 100 : null;
+}
+
 /**
  * `{min?, max?, currency}` shape scan.mjs's salary_filter consumes, or null
  * when there's no usable figure. A non-year compensation_period
@@ -187,11 +193,10 @@ async function resolveCollectionId(entry, ctx, careersUrl) {
 function getroSalary(job) {
   const period = typeof job?.compensation_period === 'string' ? job.compensation_period.trim().toLowerCase() : '';
   if (period && period !== 'year') return null;
-  const minCents = Number(job?.compensation_amount_min_cents);
-  const maxCents = Number(job?.compensation_amount_max_cents);
-  const min = Number.isFinite(minCents) && minCents > 0 ? minCents / 100 : null;
-  const max = Number.isFinite(maxCents) && maxCents > 0 ? maxCents / 100 : null;
+  const min = fromCents(job?.compensation_amount_min_cents);
+  const max = fromCents(job?.compensation_amount_max_cents);
   if (min === null && max === null) return null;
+  if (min !== null && max !== null && min > max) return null;
   const currency = typeof job?.compensation_currency === 'string' ? job.compensation_currency.trim() : '';
   // When the period is unknown, the evidence reader uses these bounds directly.
   const bounds = { ...(min !== null && { min }), ...(max !== null && { max }) };

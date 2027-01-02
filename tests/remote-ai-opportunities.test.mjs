@@ -568,3 +568,44 @@ test('identical salary quotes do not create a second compensation tier', () => {
   assert.equal(payFromCard([quote, quote]).salary?.min, 250000);
   assert.equal(payFromCard([quote, 'Base salary: $210K per year', quote]).salary, undefined);
 });
+
+test('mixed markup preserves labelled posting links without treating custom tags as anchors', () => {
+  const url = 'https://www.linkedin.com/jobs/view/123456789';
+  for (const link of ['<' + url + '>', '&lt;' + url + '&gt;']) {
+    const text = '<em>Dallas, TX</em>\nAI Engineer ' + link;
+    const jobs = alertOffers(planJobImport(text, '').added, text);
+    assert.deepEqual(jobs.map(j => [j.url, j.title, j.location]), [[url, 'AI Engineer', 'Dallas, TX']]);
+  }
+});
+
+test('custom elements cannot introduce a phantom posting or split an inline pay label', () => {
+  assert.deepEqual(emailJobCards('<a-job href="https://wellfound.com/jobs/111-false">View job</a-job>'), []);
+  const target = 'https://wellfound.com/jobs/222-real';
+  const html = '<a href="' + target + '"><https://wellfound.com/jobs/111-false></a>';
+  assert.deepEqual(emailJobCards(html).map(j => j.url), [target]);
+  const job = enrichPostingTerms({ description: '<p-label>Base salary:</p-label> $250K per year' });
+  assert.equal(job.salary?.min, 250000);
+});
+
+test('a previous employer named Remote does not set the next recommendation’s location', () => {
+  const text = [
+    'AI Engineer<https://www.linkedin.com/jobs/view/123456789>',
+    'Remote · Dallas, TX',
+    'ML Engineer<https://www.linkedin.com/jobs/view/223456789>',
+  ].join('\n');
+  assert.deepEqual(emailJobCards(text).map(j => [j.title, j.location]),
+    [['AI Engineer', 'Dallas, TX'], ['ML Engineer', '']]);
+});
+
+test('Getro ignores inverted pay ranges and nonnumeric bounds before applying salary filters', async () => {
+  const { default: getro } = await import('../providers/getro.mjs');
+  const rows = [
+    { ...base, compensation_amount_min_cents: 30_000_000, compensation_amount_max_cents: 20_000_000 },
+    { ...base, url: 'https://example.org/2', compensation_amount_min_cents: true, compensation_amount_max_cents: '25000000' },
+  ];
+  const jobs = await getro.fetch({ name: 'Demo', careers_url: 'https://jobs.example.org', getro_collection: 1 }, {
+    fetchJson: async () => ({ results: { count: rows.length, jobs: rows } }),
+  });
+  assert.equal(jobs[0].salary, undefined);
+  assert.deepEqual(jobs[1].salary, { max: 250000, currency: '' });
+});

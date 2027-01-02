@@ -236,7 +236,8 @@ export function htmlToText(content) {
 export function htmlToLines(content, keepLinks = false) {
   // Accept any tag name, including inline and custom elements. Require a
   // tag delimiter so plain-text labels such as "Engineer <https://…>" survive.
-  if (!/<(?:[!?]|\/?[a-z][\w.:-]*(?:\s|\/?>))/i.test(content)) return content;
+  if (!/<(?:[!?]|\/?[a-z][\w.:-]*(?:\s|\/?>))/i.test(content) &&
+      !(keepLinks && /&lt;https?:\/\//i.test(content))) return content;
   let href = '';
   const markup = stripMediaBlocks(stripHtmlComments(content));
   const parts = [];
@@ -247,7 +248,9 @@ export function htmlToLines(content, keepLinks = false) {
     // A displayed URL is a label, not a second card boundary or destination.
     parts.push(href ? label.replace(/https?:\/\/\S+/gi, '') : label);
     offset = match.index + tag.length;
-    if (keepLinks && /^<a\b/i.test(tag)) {
+    if (keepLinks && /^<https?:\/\/[^\s<>"']+>$/i.test(tag)) {
+      if (!href) parts.push(tag);
+    } else if (keepLinks && /^<a(?=\s|\/?>)/i.test(tag)) {
       // Consume each attribute once, including bare values. An href
       // inside another attribute's quoted text is not the destination.
       href = '';
@@ -258,15 +261,22 @@ export function htmlToLines(content, keepLinks = false) {
         }
       }
       parts.push('\n');
-    } else if (keepLinks && /^<\/a\b/i.test(tag)) {
+    } else if (keepLinks && /^<\/a\s*>/i.test(tag)) {
       parts.push('\n', href, '\n');
       href = '';
     } else {
-      parts.push(/^<\/?(?:p|br|div|li|tr|td|section|h[1-6])\b/i.test(tag) ? '\n' : ' ');
+      parts.push(/^<\/?(?:p|br|div|li|tr|td|section|h[1-6])(?=\s|\/?>)/i.test(tag) ? '\n' : ' ');
     }
   }
   parts.push(markup.slice(offset));
-  return parts.join('').split(/\r?\n/).map(htmlToText).filter(Boolean).join('\n');
+  return parts.join('').split(/\r?\n/).map(line => {
+    if (!keepLinks || !/(?:<|&lt;)https?:\/\//i.test(line)) return htmlToText(line);
+    // Keep the brackets that associate a label with its link. The generic
+    // markup stripper would otherwise consume the entire URL as a tag.
+    return line.replace(/&lt;(?=https?:\/\/)/gi, '<')
+      .split(/<(https?:\/\/[^\s<>"']+?)(?:>|&gt;)/i)
+      .map((part, i) => i % 2 ? '<' + htmlToText(part) + '>' : htmlToText(part)).join('');
+  }).filter(Boolean).join('\n');
 }
 
 /**
