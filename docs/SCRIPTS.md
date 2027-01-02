@@ -9,6 +9,7 @@ All scripts live in the project root as `.mjs` modules. Most are exposed via
 | Command | Script | Purpose |
 |---------|--------|---------|
 | `npm run doctor` | `doctor.mjs` | Validate setup prerequisites |
+| `node rank-pipeline.mjs --opportunities --connections` | `rank-pipeline.mjs` | [Rank remote AI jobs](REMOTE_AI.md) by work location, pay and equity with optional local LinkedIn referral counts |
 | `npm run verify` | `verify-pipeline.mjs` | Check pipeline data integrity |
 | `npm run normalize` | `normalize-statuses.mjs` | Fix non-canonical statuses |
 | `npm run dedup` | `dedup-tracker.mjs` | Remove duplicate tracker entries |

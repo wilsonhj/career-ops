@@ -25,7 +25,7 @@ test('the CLI retries a failed configured-lane write without changing the defaul
     // The CLI pins plugins.lock beside its code, independently of the data root.
     // Copy its local import closure, as plugins-run-failure-exit.test.mjs does.
     const seen = new Set();
-    const queue = [join(source, 'plugins.mjs')];
+    const queue = [join(source, 'plugins.mjs'), join(source, 'plugins/gmail/index.mjs')];
     while (queue.length) {
       const file = queue.pop();
       if (seen.has(file) || !existsSync(file)) continue;

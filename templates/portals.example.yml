@@ -342,6 +342,8 @@
 #   - Partial ranges (min only or max only) work correctly
 #   - If this entire block is absent, salary is not filtered (default behavior)
 #
+# Optional basis: total compares only explicit annual total compensation
+# in a configured currency. A low base alone stays in review. See docs/REMOTE_AI.md.
 # Example: target roles paying at least $100k, no upper limit
 # salary_filter:
 #   min: 100000

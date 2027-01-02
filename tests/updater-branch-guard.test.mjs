@@ -514,6 +514,9 @@ for (const staged of [false, true]) {
   const { dir, g, gitAt } = repoWithWithheldUpdate();
   g('config', '--unset', 'user.email');
   g('config', '--unset', 'user.name');
+  // Git can infer an identity from the OS account and hostname on macOS.
+  // Require explicit values in this fixture so the negative control is real.
+  g('config', 'user.useConfigOnly', 'true');
 
   // Isolate both config and inherited identity variables for the negative control.
   const noConfig = join(dir, 'no-such-gitconfig');   // absent file reads as empty, on every platform

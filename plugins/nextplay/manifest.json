@@ -1,0 +1,13 @@
+{
+  "id": "nextplay",
+  "apiVersion": 1,
+  "name": "Next Play job search",
+  "version": "1.0.0",
+  "description": "Search one page of jobs using a read-only Next Play MCP OAuth grant.",
+  "hooks": ["search"],
+  "jobPostings": true,
+  "requiredEnv": ["NEXTPLAY_ACCESS_TOKEN"],
+  "allowedHosts": ["nextplay.so"],
+  "humanInTheLoop": true,
+  "homepage": "https://nextplay.so/integrations/mcp"
+}

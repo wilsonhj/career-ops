@@ -31,7 +31,6 @@ const CONFIG = {
 test('the full sweep names the portals.yml keys it does not read', () => {
   assert.deepEqual(ignoredSettings(CONFIG, 'scan-ats-full.mjs'), [
     'max_posting_age_days',
-    'salary_filter',
     'title_filter',
   ]);
 });

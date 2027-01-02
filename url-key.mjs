@@ -152,6 +152,8 @@ const AGGREGATOR_SUPPLEMENT = [
   // are different identity schemes, not evidence of different requisitions.
   'app.welcometothejungle.com', // board with opaque /jobs/{id} URLs
   'welcometothejungle.com', // both www and app boards; providers/wttj.mjs (#8844)
+  'nextplay.so', // talent network links
+  'speedrun-talent-network.com', // a16z board links
   'ycombinator.com', // portfolio-company jobs, not YC's own employer board (#8844)
   'getro.com',       // hosted multi-employer boards; vanity domains come from portals.yml (#8844)
   // Boards this repository's own scanner reads (#3652). Each host is emitted by

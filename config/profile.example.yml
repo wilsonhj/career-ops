@@ -77,6 +77,10 @@ narrative:
   #   password: "demo-2026"
 
 compensation:
+  # Optional US remote AI shortlist. Set salary_filter.basis to total in portals.yml.
+  # remote_ai_priority: true
+  # target_min: 300000
+  # pay_tier: "US Zone A"    # Optional exact employer band label
   target_range: "$150K-200K"     # Your target total comp
   currency: "USD"
   minimum: "$120K"               # Walk-away number

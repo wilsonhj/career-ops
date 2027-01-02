@@ -170,7 +170,7 @@ const LEVER_INTERVAL_MULTIPLIERS = {
  * Exported for tests.
  *
  * @param {any} j - one posting from the v0 postings list
- * @returns {{min: number, max: number, currency: string} | undefined}
+ * @returns {{min: number, max: number, currency: string, period: string, posted: {min?:number, max?:number}} | undefined}
  */
 export function leverSalary(j) {
   const range = j?.salaryRange;
@@ -200,6 +200,10 @@ export function leverSalary(j) {
     min: Math.min(resolvedMin, resolvedMax),
     max: Math.max(resolvedMin, resolvedMax),
     currency,
+    period: range.interval.split('-')[1],
+    posted: minValue !== undefined && maxValue !== undefined
+      ? { min: Math.min(minValue, maxValue), max: Math.max(minValue, maxValue) }
+      : minValue !== undefined ? { min: minValue } : { max: maxValue },
   };
 }
 
@@ -367,6 +371,7 @@ export default {
         // Job.salary annualized; an unknown interval or no usable number
         // leaves salary off rather than guessing (#6907).
         salary: leverSalary(j),
+        ...(j.salaryRange?.interval === 'per-year-salary' && { payBasis: 'base' }),
         // Lever's posting uuid; the v0 board API exposes no employer requisition
         // field, so requisitionId stays unset rather than being inferred.
         externalId: coerceId(j.id),

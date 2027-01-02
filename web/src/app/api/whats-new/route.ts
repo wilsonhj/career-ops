@@ -5,6 +5,7 @@ import { normalizeUrl } from "@/lib/core/url-key.mjs";
 import { evaluatedKeys, isEvaluated, processedUrlKeys } from "@/lib/whats-new-suppression.mjs";
 import type { DiscoveredOffer } from "@/lib/explore";
 import { collectWhatsNew, resolveOfferLimit } from "@/lib/whats-new.mjs";
+import { loadOpportunityReader } from "@/lib/core/opportunity-reader.mjs";
 import { rankOffers } from "@/lib/core/inbox-rank.mjs";
 import { loadFitTargets } from "@/lib/inbox-fit-profile.mjs";
 import { loadWorkplacePolicy } from "@/lib/core/workplace-policy.mjs";
@@ -99,7 +100,9 @@ export async function GET(req: Request) {
       toOffer,
       offerLimit: Number.POSITIVE_INFINITY,
     });
-    const offers = rankOffers(pool, loadFitTargets(), offerLimit);
+    const targets = loadFitTargets();
+    const evidence = targets.preference ? await loadOpportunityReader() : undefined;
+    const offers = rankOffers(pool, targets, offerLimit, evidence);
     return Response.json({ offers, count });
   } catch (err) {
     return Response.json(

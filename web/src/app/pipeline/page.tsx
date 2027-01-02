@@ -8,6 +8,7 @@ import { readArchiveForView } from "@/lib/pipeline-archive.mjs";
 import { pendingInbox } from "@/lib/inbox-pending.mjs";
 import { PipelineView } from "@/components/pipeline-view";
 import { pipelineTab } from "@/lib/pipeline-navigation.mjs";
+import { loadOpportunityReader } from "@/lib/core/opportunity-reader.mjs";
 import { scorePosting } from "@/lib/core/inbox-rank.mjs";
 import { applyInboxFit, loadFitTargets } from "@/lib/inbox-fit-profile.mjs";
 import { localDay } from "@/lib/home/awaiting.mjs";
@@ -36,7 +37,7 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
       // Fall back to client-side location hint if core helpers cannot be loaded.
     }
   }
-  const fitted = onInbox ? withInboxFit(pending) : null;
+  const fitted = onInbox ? await withInboxFit(pending) : null;
   const inboxJobs = fitted && eligibilityOf
     ? fitted.jobs.map((job) => ({ ...job, eligibility: eligibilityOf(job.location) }))
     : fitted?.jobs ?? null;
@@ -157,14 +158,23 @@ function linkedReportUrlOf(app: Application): string {
   return content ? (parseReport(content).fields.find((field) => field.label === "URL")?.value ?? "") : "";
 }
 
-function withInboxFit(jobs: InboxJob[]): { jobs: InboxJob[]; error: string | null } {
-  return applyInboxFit(jobs, loadFitTargets, (job, targets) => ({
+async function withInboxFit(jobs: InboxJob[]): Promise<{ jobs: InboxJob[]; error: string | null }> {
+  let evidenceFor: (url: string) => object | undefined = () => undefined;
+  let targets;
+  try {
+    targets = loadFitTargets();
+    if (targets.preference) evidenceFor = await loadOpportunityReader();
+  } catch (error) {
+    return { jobs, error: (error as Error).message };
+  }
+  return applyInboxFit(jobs, () => targets, (job, targets) => ({
     ...job,
     fit: scorePosting({
       title: job.role,
       location: job.location ?? "",
       pay: job.compensation ?? "",
       rankStamp: job.rankStamp ?? null,
+      evidence: evidenceFor(job.url),
     }, targets),
   }));
 }

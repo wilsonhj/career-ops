@@ -2,6 +2,7 @@
 /** @typedef {import('./_types.js').Provider} Provider */
 
 import { fetchTextWithRetry, isRefusedRedirectError, sleep } from './_http.mjs';
+import { parseEquity } from '../lib/opportunity-evidence.mjs';
 import { employmentTypeField } from './_employment-type.mjs';
 import { markTruncated } from '../lib/board-truncation.mjs';
 
@@ -275,7 +276,13 @@ function mapJob(data, raw, company, withDescription) {
     job.description = raw.description.trim();
   }
   const salary = parseCompensation(raw.compensation);
-  if (salary) job.salary = salary;
+  if (salary) {
+    job.salary = salary;
+    job.annualSalary = true;
+    job.payBasis = 'base';
+  }
+  const equity = parseEquity(raw.compensation);
+  if (equity) job.equity = equity;
   Object.assign(job, employmentTypeField(raw.jobType));
   const listingIdentity = wellfoundListingIdentity(company.slug, id);
   if (listingIdentity) job.listingIdentity = listingIdentity;

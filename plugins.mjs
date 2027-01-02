@@ -32,6 +32,7 @@ import {
 import { loadRegistry, findInRegistry, classifySource, sourceBadge, successorFor } from './plugins/_registry.mjs';
 import { readLock, readLockForUpdate, writeLockEntry, removeLockEntry, hashPluginTree, consentSurface } from './plugins/_lock.mjs';
 import { installFromRepo, scaffoldNew, parseRepoArg } from './plugin-install.mjs';
+import { opportunityFields } from './lib/opportunity-evidence.mjs';
 import { appendToPipeline, appendToScanHistory, saveOrWarn, safePostingUrl, PORTALS_PATH, SCAN_HISTORY_PATH } from './scan.mjs';
 import { createAdmissionGate, formatSkipCounts } from './lib/admission-gate.mjs';
 import { localToday } from './lib/local-today.mjs';
@@ -67,7 +68,7 @@ function sanitizeJob(job) {
   const title = typeof job.title === 'string' ? job.title.trim() : '';
   const url = typeof job.url === 'string' ? job.url.trim() : '';
   if (!title || !/^https?:\/\//i.test(url)) return null;
-  const out = { title, url };
+  const out = { title, url, ...opportunityFields(job) };
   if (typeof job.company === 'string') out.company = job.company.trim();
   if (typeof job.location === 'string') out.location = job.location.trim();
   if (job.salary !== undefined) out.salary = job.salary;
@@ -299,12 +300,18 @@ async function cmdRun(args) {
     const skipped = formatSkipCounts(counts);
     console.log(`${id} ${hook}: ${found.length} found, ${jobs.length} new${skipped ? ` (skipped: ${skipped})` : ''}.`);
     if (dryRun) { jobs.slice(0, 20).forEach(j => console.log(`  • ${j.title} — ${j.url}`)); console.log('(--dry-run: pipeline not written)'); return; }
-    if (jobs.length) {
-      const added = await appendToPipeline(jobs, { pipelinePath: PIPELINE_PATH });
+    // Include observations of existing URLs. appendToPipeline checks again
+    // under lock that an observation still belongs to a pending job.
+    const repeats = manifest.jobPostings ? found.filter(j => admissionOptions.pipelineUrls.has(j.url))
+      .map(j => ({ ...j, source: 'plugin:' + id })) : [];
+    if (jobs.length || repeats.length) {
+      const written = [];
+      const added = await appendToPipeline(jobs, { pipelinePath: PIPELINE_PATH, enrichOnly: repeats,
+        onWritten: rows => written.push(...rows) });
       // Recorded so the next ingest, and every scanner, sees these as known.
       // Only postings: an interview event in scan-history would read as a
       // scanned job everywhere scan-history is counted.
-      if (manifest.jobPostings) await saveOrWarn(SCAN_HISTORY_PATH, () => appendToScanHistory(jobs, localToday(), 'added'));
+      if (manifest.jobPostings && written.length) await saveOrWarn(SCAN_HISTORY_PATH, () => appendToScanHistory(written, localToday(), 'added'));
       // Fewer rows than jobs: another scan added some first, or a link was refused.
       const unsafe = jobs.filter(j => !safePostingUrl(j.url)).length;
       const already = jobs.length - unsafe - added;

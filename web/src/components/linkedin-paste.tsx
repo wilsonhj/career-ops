@@ -33,7 +33,7 @@ export function LinkedInPaste() {
       });
       const data = (await response.json()) as ImportResult;
       const saved = (data.added ?? 0) > 0;
-      if (saved || data.uncertain) {
+      if (saved || data.already || data.uncertain) {
         if (saved) setText((current) => (current === body ? "" : current));
         router.refresh();
       }
@@ -50,19 +50,19 @@ export function LinkedInPaste() {
   }
 
   return (
-    <section className="mt-4 rounded-2xl border border-border bg-surface/40 p-5" aria-label="LinkedIn job alerts">
-      <h2 className="text-sm font-medium text-foreground">LinkedIn job alerts</h2>
+    <section className="mt-4 rounded-2xl border border-border bg-surface/40 p-5" aria-label="Import job alerts">
+      <h2 className="text-sm font-medium text-foreground">Import job alerts</h2>
       <p className="mt-1 max-w-xl text-sm text-muted">
-        Paste the email LinkedIn sends you about new jobs. Every LinkedIn job link in it becomes a pending item in your Pipeline. CareerOps does not open LinkedIn and applies for nothing.
+        Paste alerts or selected job links from LinkedIn, Wellfound, YC or Next Play. For each job, put the title, company, location and compensation on separate lines above its link. CareerOps does not open LinkedIn and applies for nothing.
       </p>
       <p className="mt-1 max-w-xl text-xs text-muted">
-        Works: the alert email text, a saved .eml or .txt file, or a plain list of linkedin.com/jobs/view links. In Gmail, use the message menu (⋮) and choose "Show original", then copy that text — the normal view hides the links. A LinkedIn search-results page does not work: its links are relative, so copying the page loses them. No Gmail connection is needed.
+        You can also upload a saved .eml or .txt file. In Gmail, use the message menu (⋮) and choose "Show original", then copy that text — the normal view hides the links. A LinkedIn search-results page does not work: its links are relative, so copying the page loses them. No Gmail connection is needed.
       </p>
       <textarea
         value={text}
         onChange={(event) => setText(event.target.value)}
         rows={5}
-        placeholder="Paste the alert email, or the job links from it"
+        placeholder="Paste an alert email or job links"
         className="mt-3 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground"
       />
       <div className="mt-3 flex flex-wrap items-center gap-3">

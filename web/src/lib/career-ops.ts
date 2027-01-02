@@ -119,7 +119,11 @@ function read(rel: string): string | null {
   }
 }
 
-export type InboxFit = { score: number; reason: string };
+export type InboxFit = {
+  score: number;
+  reason: string;
+  opportunity?: { priority: number; label: string; detail: string; question: string; tiers: string[] };
+};
 export type InboxJob = { url: string; company: string; role: string; location?: string; compensation?: string; done: boolean; postedAt?: string; postedFromScan?: boolean; rankStamp?: string; fit?: InboxFit | null; eligibility?: "ok" | "warn" | null };
 
 /** Parse data/pipeline.md. The row grammar and its labeled-segment handling
@@ -725,12 +729,12 @@ export function doctorState(snapshot?: Pick<PipelineSummary, "applications" | "i
     try {
       if (rel === "portals.yml") file = portalsConfigPath(root);
       else if (rel === "config/profile.yml") file = getProfilePath(root);
-      else file = path.join(root, rel);
+      else file = path.join(/* turbopackIgnore: true */ root, rel);
     } catch {
       missing.push(label);
       continue;
     }
-    if (!fs.existsSync(file)) {
+    if (!fs.existsSync(/* turbopackIgnore: true */ file)) {
       missing.push(label);
       continue;
     }
@@ -738,7 +742,7 @@ export function doctorState(snapshot?: Pick<PipelineSummary, "applications" | "i
       try {
         // Malformed or unreadable files are diagnosed elsewhere and must not
         // be offered for replacement.
-        const source = fs.readFileSync(file, "utf8");
+        const source = fs.readFileSync(/* turbopackIgnore: true */ file, "utf8");
         const hasContent = hasYamlContent(source);
         const value = loadYaml(source);
         emptyYaml ||= value == null || (Object.prototype.toString.call(value) === "[object Object]" && Object.keys(value as object).length === 0);

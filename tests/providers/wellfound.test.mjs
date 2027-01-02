@@ -319,13 +319,15 @@ try {
         title: 'Senior Engineer, MCP & Developer Tools',
         slug: 'senior-engineer-mcp-developer-tools',
         locationNames: ['Delaware'], acceptedRemoteLocationNames: ['Europe'], remote: true,
-        compensation: '€80k – €100k', jobType: 'full_time',
+        compensation: '€80k – €100k • 0.1% – 0.5%', jobType: 'full_time',
       }),
-      listing(4756849, { title: 'Contract QA', slug: 'contract-qa', jobType: 'contract', liveStartAt: null }),
+      listing(4756849, { title: 'Contract QA', compensation: 'No equity', slug: 'contract-qa', jobType: 'contract', liveStartAt: null }),
     ];
     const ctx = makeCtx(() => companyPage({ name: 'Acme Labs', jobs, kinds: { 4881145: 'REMOTE' } }));
     const out = await wf.fetch(companyEntry, ctx);
     const [a, b] = out;
+    check(a?.equity?.minPct === 0.1 && a?.equity?.maxPct === 0.5 && b?.equity?.status === 'none',
+      'company jobs preserve a percentage grant and distinguish an explicit no-equity posting');
     check(
       ctx.calls.length === 1 && ctx.calls[0].url === 'https://wellfound.com/company/acme/jobs' && allRedirectError(ctx)
       && out.length === 2

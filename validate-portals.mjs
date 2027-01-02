@@ -347,6 +347,14 @@ export async function validatePortalsConfig(config, { providerIds = new Set() } 
     );
   }
 
+  if (config.salary_filter?.basis !== undefined && !['base', 'total'].includes(config.salary_filter.basis)) {
+    add(errors, 'salary_filter.basis', 'must be base or total');
+  }
+  if (config.salary_filter?.basis === 'total' && !config.salary_filter.min_by_currency &&
+      !/^[a-z]{3}$/i.test(config.salary_filter.currency ?? '')) {
+    add(errors, 'salary_filter.currency', 'total requires a currency or min_by_currency');
+  }
+
   if (config.title_filter !== undefined) {
     if (!isObject(config.title_filter)) {
       add(errors, 'title_filter', 'title_filter must be an object');
@@ -643,7 +651,7 @@ export async function validatePortalsConfig(config, { providerIds = new Set() } 
     if (!isObject(config.salary_filter)) {
       add(errors, 'salary_filter', 'salary_filter must be an object');
     } else {
-      rejectUnknownFields(config.salary_filter, 'salary_filter', ['min', 'max', 'currency', 'min_by_currency'], errors);
+      rejectUnknownFields(config.salary_filter, 'salary_filter', ['min', 'max', 'currency', 'min_by_currency', 'basis'], errors);
       validateSalaryAmounts(config.salary_filter, errors);
     }
   }

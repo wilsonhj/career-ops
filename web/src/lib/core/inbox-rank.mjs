@@ -15,6 +15,8 @@
  * so a real 0 stamp still sorts ahead of a row this function cannot judge.
  */
 
+import { opportunityPreference, opportunityDecision, compareOpportunity } from './opportunity-policy.mjs';
+
 const TOKEN_RE = /[\p{L}\p{N}+#.]+/gu;
 
 const SENIORITY = new Set([
@@ -25,7 +27,7 @@ const SENIORITY = new Set([
 
 /**
  * @param {unknown} profile Parsed profile.yml, or anything else.
- * @returns {{ roles: string[], places: string[], wantsRemote: boolean, payFloor: number | null, currency: string | null }}
+ * @returns {{ roles: string[], places: string[], wantsRemote: boolean, payFloor: number | null, currency: string | null, preference?: object }}
  */
 export function fitTargetsFromProfile(profile) {
   const doc = profile && typeof profile === "object" ? profile : {};
@@ -54,8 +56,10 @@ export function fitTargetsFromProfile(profile) {
     : typeof rawMinimum === "string" ? rawMinimum : "";
   const money = parseMoney(minimum);
   const named = currencyCode(compensation.currency);
+  const preference = opportunityPreference(doc, money?.amount);
   return {
     roles,
+    ...(preference && { preference }),
     places,
     wantsRemote,
     payFloor: money ? money.amount : null,
@@ -80,11 +84,17 @@ export function parseRankStamp(raw) {
 }
 
 /**
- * @param {{ title?: unknown, location?: unknown, pay?: unknown, rankStamp?: unknown } | null | undefined} posting
- * @param {{ roles?: string[], places?: string[], wantsRemote?: boolean, payFloor?: number | null, currency?: string | null } | null | undefined} targets
- * @returns {{ score: number, reason: string } | null}
+ * @param {{ title?: unknown, location?: unknown, pay?: unknown, rankStamp?: unknown, evidence?: object } | null | undefined} posting
+ * @param {{ roles?: string[], places?: string[], wantsRemote?: boolean, payFloor?: number | null, currency?: string | null, preference?: object } | null | undefined} targets
+ * @returns {{ score: number, reason: string, opportunity?: NonNullable<ReturnType<typeof opportunityDecision>> } | null}
  */
 export function scorePosting(posting, targets) {
+  const fit = baseFit(posting, targets);
+  const opportunity = opportunityDecision(posting || {}, targets?.preference);
+  return opportunity ? { ...(fit || { score: 0, reason: '' }), opportunity } : fit;
+}
+
+function baseFit(posting, targets) {
   const source = posting || {};
   const stamp = parseRankStamp(source.rankStamp);
   if (stamp) return stamp;
@@ -123,6 +133,8 @@ export function orderInbox(rows, mode = "fit") {
   const decorated = list.map((row, index) => ({ row, index }));
   decorated.sort((a, b) => {
     if (mode !== "newest") {
+      const priority = compareOpportunity(a.row?.fit?.opportunity, b.row?.fit?.opportunity);
+      if (priority) return priority;
       const left = rankedScore(a.row);
       const right = rankedScore(b.row);
       const leftRanked = left != null;
@@ -141,8 +153,9 @@ export function orderInbox(rows, mode = "fit") {
  * @param {Array<Record<string, unknown>>} offers
  * @param {Parameters<typeof scorePosting>[1]} targets
  * @param {number} limit
+ * @param {(url: unknown) => object | undefined} [evidenceFor]
  */
-export function rankOffers(offers, targets, limit) {
+export function rankOffers(offers, targets, limit, evidenceFor) {
   const list = Array.isArray(offers) ? offers : [];
   const ordered = orderInbox(list.map((offer) => ({
     ...offer,
@@ -151,6 +164,7 @@ export function rankOffers(offers, targets, limit) {
       title: offer.title || offer.role || "",
       location: offer.location || "",
       pay: offer.pay || offer.compensation || "",
+      evidence: evidenceFor?.(offer.url) ?? offer.evidence,
       rankStamp: offer.rankStamp || null,
     }, targets),
   })), "fit");

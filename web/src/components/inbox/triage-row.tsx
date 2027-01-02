@@ -119,6 +119,21 @@ export function TriageRow({
             title
           )}
         </p>
+        {job.fit?.opportunity && (
+          <div className="my-1 text-xs text-muted">
+            <span className={cn("mr-2 font-semibold", job.fit.opportunity.priority === 0 && "text-brand-text")}>
+              {job.fit.opportunity.label}
+            </span>
+            {job.fit.opportunity.detail}
+            {(job.fit.opportunity.tiers.length > 1 || job.fit.opportunity.question) && (
+              <details className="mt-1">
+                <summary className="cursor-pointer">{job.fit.opportunity.tiers.length > 1 ? "Pay by level or location" : "What to ask"}</summary>
+                {job.fit.opportunity.question && <p>{job.fit.opportunity.question}</p>}
+                {job.fit.opportunity.tiers.map((tier, i) => <p key={i}>{tier}</p>)}
+              </details>
+            )}
+          </div>
+        )}
         <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-faint">
           {job.location && (
             <span className="inline-flex items-center gap-0.5 truncate">
@@ -153,7 +168,11 @@ export function TriageRow({
               <span className={cn("font-medium", postingAge?.open.state === "closed" ? "text-red-700 dark:text-red-400" : postingAge?.open.state === "open" ? "text-emerald-800 dark:text-emerald-400" : postingAge?.open.state === "uncertain" ? "text-amber-800 dark:text-amber-400" : undefined)}>{labels.open}</span>
             </span>
           )}
-          {reason ? <span className="text-muted">{reason}</span> : null}
+          {!job.fit?.opportunity && reason ? <span className="text-muted">{reason}</span> : null}
+          {job.fit?.opportunity && job.company && !["LinkedIn", "YC", "Wellfound", "Next Play"].includes(job.company) && (
+            <a href={"https://www.linkedin.com/search/results/people/?keywords=" + encodeURIComponent(job.company) + "&network=%5B%22S%22%5D"}
+              target="_blank" rel="noreferrer" className="hover:text-brand-text underline">Find a referral</a>
+          )}
           {!evaluated && <span className="italic text-muted">{t("not scored")}</span>}
         </p>
       </div>

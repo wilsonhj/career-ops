@@ -4,17 +4,18 @@ import { mkdirSync, readFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { flagValue, hasFlag, validateFlags } from './lib/cli-flags.mjs';
 import { isMainModule } from './lib/is-main-module.mjs';
-import { decodeBase64Parts, linkedInImportMessage, linkedInOffers, planLinkedInImport } from './lib/linkedin-import.mjs';
+import { alertOffers, planJobImport } from './lib/market-alerts.mjs';
+import { decodeBase64Parts, linkedInImportMessage } from './lib/linkedin-import.mjs';
 import { getCareerOpsRoot, resolvePipelinePath, resolveTrackerPath } from './path-resolver.mjs';
 
-const USAGE = `Paste a LinkedIn job alert into your pipeline. No Google account.
+const USAGE = `Paste a LinkedIn, Wellfound, YC or Next Play job alert into your pipeline. No Google account.
 
   node linkedin-import.mjs                 Read the alert from stdin
   node linkedin-import.mjs --file alert.eml
   node linkedin-import.mjs --dry-run       Print the count and write nothing
   node linkedin-import.mjs --json          Print one JSON object
 
-On the dashboard, paste into LinkedIn job alerts.
+On the dashboard, paste into Import job alerts.
 `;
 
 function readIf(path) {
@@ -64,23 +65,30 @@ async function main() {
   const root = getCareerOpsRoot();
   const pipelinePath = resolvePipelinePath(root);
   const applicationsPath = resolveTrackerPath(root);
-  const plan = planLinkedInImport(text, `${readIf(pipelinePath)}\n${readIf(applicationsPath)}`, { dryRun });
+  const plan = planJobImport(text, `${readIf(pipelinePath)}\n${readIf(applicationsPath)}`, { dryRun });
 
   let historyError = null;
   let added = plan.added.length;
   let already = plan.already.length;
   let message = plan.message;
-  if (!dryRun && !plan.error && plan.added.length > 0) {
+  if (!dryRun && !plan.error && plan.found > 0) {
     const { appendToPipeline, appendToScanHistory } = await import('./scan.mjs');
     const { localToday } = await import('./lib/local-today.mjs');
-    const offers = linkedInOffers(plan.added, text);
+    const parsed = alertOffers([...plan.added, ...plan.already], text);
+    const offers = parsed.slice(0, plan.added.length);
+    const repeats = parsed.slice(plan.added.length).filter(job => job.salary || job.equity);
     mkdirSync(dirname(pipelinePath), { recursive: true });
-    added = await appendToPipeline(offers, { pipelinePath });
+    const written = [];
+    added = await appendToPipeline(offers, { pipelinePath, enrichOnly: repeats, onWritten: jobs => written.push(...jobs) });
     // Another scan may have added some of these since the pipeline was read.
     already += plan.added.length - added;
-    message = linkedInImportMessage({ added, already, found: plan.found });
+    if (![...plan.added, ...plan.already].some(job => job.source)) {
+      message = linkedInImportMessage({ added, already, found: plan.found });
+    } else if (added !== offers.length) {
+      message = added + (added === 1 ? ' job added.' : ' jobs added.') + ' ' + already + ' already saved.';
+    }
     try {
-      await appendToScanHistory(offers, localToday(), 'added');
+      if (written.length) await appendToScanHistory(written, localToday(), 'added');
     } catch (err) {
       historyError = err instanceof Error ? err.message : String(err);
     }

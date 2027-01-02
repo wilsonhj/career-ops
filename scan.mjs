@@ -58,6 +58,8 @@ import {
 import { randomUUID } from 'crypto';
 import { fileURLToPath } from 'url';
 import path from 'path';
+import { enrichPostingTerms } from './lib/posting-terms.mjs';
+import { saveOpportunities, payBand, evidenceKey } from './lib/opportunity-evidence.mjs';
 import { loadYaml } from './lib/yaml-document.mjs';
 
 import { makeHttpCtx } from './providers/_http.mjs';
@@ -1907,6 +1909,20 @@ export function buildEmploymentTypeFilter(block) {
 export function buildSalaryFilter(salaryFilter) {
   if (!salaryFilter) return () => true;
 
+  // A base below the user's total floor is inconclusive. Require an explicit
+  // annual total upper bound in a comparable currency for a lower veto.
+  if (salaryFilter.basis === 'total') {
+    const { basis, ...legacy } = salaryFilter;
+    const overlaps = buildSalaryFilter(legacy);
+    return (salary, job = {}) => {
+      const band = payBand(salary, job.payBasis);
+      if (!band || band.basis !== 'total' || band.period !== 'year' || !band.currency
+          || job.payTiers?.length > 1) return true;
+      if (!legacy.min_by_currency && band.currency !== String(legacy.currency || '').trim().toUpperCase()) return true;
+      return overlaps({ min: band.min ?? 0, max: band.max ?? Number.MAX_SAFE_INTEGER, currency: band.currency });
+    };
+  }
+
   // `min_by_currency`: one floor per currency, for searches across markets.
   // The flat `min`/`currency` pair cannot express that. With `currency` set,
   // every job quoted in another currency is rejected by the mismatch rule; with
@@ -1941,7 +1957,7 @@ export function buildSalaryFilter(salaryFilter) {
       if (!salary) return true;
       const jobMax = salary.max ?? salary.min ?? null;
       if (jobMax == null) return true;
-      const cur = (salary.currency || '').trim().toUpperCase();
+      const cur = typeof salary.currency === 'string' ? salary.currency.trim().toUpperCase() : '';
       if (!cur || !floors.has(cur)) return true;
       return jobMax >= floors.get(cur);
     };
@@ -1987,7 +2003,7 @@ export function buildSalaryFilter(salaryFilter) {
     if (jobMin == null && jobMax == null) return true;
 
     // Currency handling - reject only if BOTH currencies exist and mismatch
-    const jobCurrency = (salary.currency || '').trim().toUpperCase();
+    const jobCurrency = typeof salary.currency === 'string' ? salary.currency.trim().toUpperCase() : '';
     if (filterCurrency && jobCurrency && filterCurrency !== jobCurrency) {
       return false;
     }
@@ -4819,8 +4835,9 @@ export async function appendToPipeline(offers, {
   historyPolicy = null,
   resolveLocalRef = localJdPostingUrl,
   onWritten = null,
+  enrichOnly = [],
 } = {}) {
-  if (offers.length === 0) return 0;
+  if (offers.length === 0 && !enrichOnly.length) return 0;
 
   // The row count comes back through the lock so the caller can tell a saved
   // offer from one this write boundary refused (#7740).
@@ -4842,6 +4859,12 @@ export async function appendToPipeline(offers, {
       if (err?.code !== 'EISDIR') throw err;
     }
     const fresh = offersMissingFromPipeline(offers, text, historyRows, policy, resolveLocalRef);
+    // Observe exact URL repeats too, so a later alert can add missing
+    // equity or a pay band without adding a second checklist row.
+    const queued = new Set(pipelineEntries(text).filter(e => !e.checked && !e.expired)
+      .map(e => evidenceKey(entryUrl(e))).filter(Boolean));
+    const accepted = new Set(fresh);
+    saveOpportunities(pipelinePath, [...offers, ...enrichOnly].filter(o => accepted.has(o) || queued.has(evidenceKey(o.url))), atomicWriteFile);
     if (fresh.length === 0) return 0;
     // formatPipelineOffer returns '' for an offer with no safe http(s) URL. The
     // filter is belt-and-braces: offersMissingFromPipeline already drops those
@@ -6424,6 +6447,9 @@ async function main() {
   let totalFilteredVisa = 0;
   let totalDupes = 0;
   const newOffers = [];
+  const enrichOnly = [];
+  const pendingKeys = new Set(dryRun ? [] : pipelineEntries(readIfExists(PIPELINE_PATH))
+    .filter(e => !e.checked && !e.expired).map(e => evidenceKey(entryUrl(e))).filter(Boolean));
   const verifyDedupKeys = new Map();
   // The Map: the column (seen/other) each copy joined to a kept offer was
   // counted in, so a copy that stands in for a dead kept offer moves out of it.
@@ -6761,8 +6787,9 @@ async function main() {
         // for a posting this scan would otherwise keep, so it enters history
         // with its real posted date. A posting already seen, or one the salary,
         // workplace, or employment-type filter drops below, is not read.
+        if (!titleMissed) enrichPostingTerms(job);
         if (!titleMissed && !isOfferSeen(job, seenUrls, dedupSnapshot.identityPromotableUrls)
-          && salaryFilter(job.salary) && workplaceFilter(job.workplaceType) && employmentTypeFilter(job.employmentType)) {
+          && salaryFilter(job.salary, job) && workplaceFilter(job.workplaceType) && employmentTypeFilter(job.employmentType)) {
           await enrichUndatedPosting(provider, job, ctx);
         }
         const knownSince = historyDates.get(seenJobKey(offerPostingUrl(job) || job.url));
@@ -6777,7 +6804,7 @@ async function main() {
           st.age++;
           continue;
         }
-        if (!salaryFilter(job.salary)) {
+        if (!salaryFilter(job.salary, job)) {
           totalFilteredSalary++;
           st.other++;
           continue;
@@ -6839,6 +6866,7 @@ async function main() {
             siblingsByUrl.get(dedupUrl),
           );
           if (!newLanguageVersion) {
+            if (pendingKeys.has(evidenceKey(job.url))) enrichOnly.push({ ...job, source: sourceName });
             totalDupes++;
             st.seen++;
             continue;
@@ -7241,8 +7269,8 @@ async function main() {
   // offers since this one read the pipeline. A dry run has no write to ask, so
   // it previews the offers with a URL the pipeline takes.
   let addedOffers = dryRun ? verifiedOffers.filter(offer => offerPostingUrl(offer)) : [];
-  if (!dryRun && verifiedOffers.length > 0) {
-    pipelined = await appendToPipeline(verifiedOffers, { onWritten: (written) => { addedOffers = written; } });
+  if (!dryRun && (verifiedOffers.length > 0 || enrichOnly.length)) {
+    pipelined = await appendToPipeline(verifiedOffers, { enrichOnly, onWritten: (written) => { addedOffers = written; } });
     await appendToScanHistory(verifiedOffers, date);
   }
   // The rest is a duplicate by now, or has no URL the pipeline takes.

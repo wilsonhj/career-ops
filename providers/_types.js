@@ -21,6 +21,14 @@
  * @property {string} company  May be empty when the source can't expose it
  *                             at the list-page level; populated downstream.
  * @property {string} location May be empty.
+ * @property {'base'|'total'|'ote'} [payBasis]  Only explicit total compensation can veto a total floor.
+ * @property {{status:string,minPct?:number,maxPct?:number}} [equity]  Percentage points, never dollars.
+ * @property {object} [basePay]   Separate stated base when salary is total compensation.
+ * @property {boolean} [annualSalary]  Board guarantees annual units.
+ * @property {boolean} [regionRestricted]  Check the listing's hiring region.
+ * @property {boolean} [requiresTravel]  Listing explicitly requires travel.
+ * @property {Array<object>} [payTiers]  Compensation by location or level, kept separate.
+ * @property {string} [sourceUrl]  Original board link when url points to the employer.
  * @property {'remote' | 'hybrid' | 'onsite'} [workplaceType]
  *                               Workplace model, set only when the source
  *                               exposes a dedicated work-model field; a

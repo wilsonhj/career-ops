@@ -20,6 +20,7 @@
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { dirname, join, resolve } from 'path';
+import { emailJobCards } from '../../lib/market-alerts.mjs';
 import { postingKey } from '../../url-key.mjs';
 import { resolvePipelinePath } from '../../path-resolver.mjs';
 import { entryUrl, isLabeledCell, pipelineEntries } from '../../lib/pipeline-md.mjs';
@@ -189,7 +190,8 @@ export default {
         }
       }
       const cleanUrls = extractUrls(body).filter(isCleanUrl);
-      const candidates = cleanUrls.map(url => ({
+      const cards = new Map(emailJobCards(body).filter(job => job.title !== 'Job alert').map(job => [postingKey(job.url), job]));
+      const candidates = cleanUrls.map(url => cards.get(postingKey(url)) ?? ({
         title: seed?.role || digestTitles.get(postingKey(url)) || 'Job lead (email)',
         url,
         company: companyFromUrl(url) || seed?.company || '',

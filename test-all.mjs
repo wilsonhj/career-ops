@@ -2740,6 +2740,41 @@ const isRootReadme = (file) => !file.includes('/') && /^README(\.[\w-]+)?\.md$/.
 // pattern reach git verbatim (no quoting layer, nothing interpolated).
 const grepPathspecs = scanExtensions.map(e => `*.${e}`);
 
+// The same first name occurs in public maintainer instructions and in city
+// names. Match only the reviewed phrases in their specific files. A second,
+// unrelated occurrence in the same file must still be reported.
+const publicNameContexts = new Map([
+  ['.github/scripts/ci-approve.mjs', ['Santiago: un token de GitHub App', 'las decide Santiago: token de una GitHub App']],
+  ['.github/scripts/direction-gate.mjs', ['lo que Santiago no ha decidido', 'solo Santiago decide']],
+  ['.github/workflows/direction-gate.yml', ['lo que Santiago no ha decidido', 'OK literal de Santiago.']],
+  ['.github/scripts/gfi-handoff.mjs', ['fine-grained PAT de Santiago,']],
+  ['.github/workflows/gfi-handoff.yml', ['fine-grained PAT de Santiago:']],
+  ['.github/scripts/triage.bundle.mjs', [
+    '«no partir» de Santiago', '«No partir» de Santiago', 'reservada a Santiago:',
+    'call reserved for Santiago', 'chokepoint de Santiago.', 'aprobado por Santiago;',
+    '// Santiago). Un comentario', 'ningún fichero de Santiago',
+  ]],
+  ['providers/workday.mjs', ['Santiago-De-Quertaro_Area']],
+  ['tests/providers/workday.test.mjs', ['Santiago-De-Quertaro_Area', 'Santiago De Quertaro']],
+  ['tests/jd-skill-gap-es-headers.test.mjs', ['Santiago, Chile']],
+]);
+
+function onlyPublicNameContexts(file, text) {
+  const contexts = publicNameContexts.get(file);
+  if (!contexts) return false;
+  for (const phrase of contexts) text = text.replaceAll(phrase, '');
+  return !text.includes('Santiago');
+}
+
+const cityFixture = 'tests/jd-skill-gap-es-headers.test.mjs';
+if (onlyPublicNameContexts(cityFixture, 'Santiago, Chile')
+    && !onlyPublicNameContexts(cityFixture, 'Santiago, Chile\nApplicant: Santiago')
+    && !onlyPublicNameContexts('other.mjs', 'Santiago, Chile')) {
+  pass('public names are recognized only in context and never exempt a second match');
+} else {
+  fail('personal data check did not isolate a public name from a private match');
+}
+
 let leakFound = false;
 for (const pattern of leakPatterns) {
   // --name-only -z NUL-delimits filenames only — no line number, no matching
@@ -2780,6 +2815,8 @@ for (const pattern of leakPatterns) {
     for (const file of result.split('\0')) {
       if (!file) continue;
       if (allowedFiles.has(file) || isRootReadme(file)) continue;
+      if (pattern === 'Santiago' && publicNameContexts.has(file)
+          && onlyPublicNameContexts(file, readFileSync(join(ROOT, file), 'utf8'))) continue;
       warn(`Possible personal data in ${file}: "${pattern}"`);
       leakFound = true;
     }
@@ -13680,8 +13717,8 @@ try {
   // Bundled plugins: discovery + import coverage + static deny-list + firewall.
   const bundled = discoverPlugins([join(ROOT, 'plugins')]);
   const ids = bundled.map(p => p.id).sort().join(',');
-  if (ids === 'apify,gmail,h1b-sponsor,notion') pass('all 4 bundled plugins discovered (apify, gmail, h1b-sponsor, notion)');
-  else fail(`bundled plugins = "${ids}" (expected apify,gmail,h1b-sponsor,notion)`);
+  if (ids === 'apify,gmail,h1b-sponsor,nextplay,notion') pass('all 5 bundled plugins discovered (apify, gmail, h1b-sponsor, nextplay, notion)');
+  else fail(`bundled plugins = "${ids}" (expected apify,gmail,h1b-sponsor,nextplay,notion)`);
 
   let importOk = bundled.length > 0;
   for (const p of bundled) {

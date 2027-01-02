@@ -349,7 +349,10 @@ async function enrichFromDetails(jobs, limit, ctx, name) {
         const text = typeof detail.description_text === 'string' ? detail.description_text.trim() : '';
         if (text) job.description = text;
         const apply = applyUrlOf(detail);
-        if (apply) job.url = apply;
+        if (apply) {
+          job.sourceUrl = job.url;
+          job.url = apply;
+        }
       } catch {
         failed++;
       }

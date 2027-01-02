@@ -86,7 +86,8 @@ import join, { parseCompanySitemap } from './providers/join.mjs';
 import { loadWorkableFeed, WORKABLE_FEED_URL } from './providers/workable.mjs';
 import { openProviderIdCache, PROVIDER_ID_CACHE_DIR } from './provider-id-cache.mjs';
 import { decodeEntities } from './providers/_html-entities.mjs';
-import { buildEmploymentTypeFilter, buildTitleFilter, buildTitleFilterOverrides, buildTitleFilterWithOverrides, buildLocationFilter, buildContentFilterOrExit, matchedTitleKeywords, loadSeenUrls, scanHistoryPolicy, seenJobKey, appendToPipeline, appendToScanHistory, saveOrWarn, refreshListingKey, isOfferSeen, markOfferSeen, retainVerifiedListingIdentities, safePostingUrl, findBlacklistEntry, loadBlacklist, parseSinceDays, BROWSER_PROCESS_ENV, DATA_ROOT as SCAN_DATA_ROOT, PORTALS_PATH, PIPELINE_PATH, SCAN_HISTORY_PATH } from './scan.mjs';
+import { enrichPostingTerms } from './lib/posting-terms.mjs';
+import { buildSalaryFilter, buildEmploymentTypeFilter, buildTitleFilter, buildTitleFilterOverrides, buildTitleFilterWithOverrides, buildLocationFilter, buildContentFilterOrExit, matchedTitleKeywords, loadSeenUrls, scanHistoryPolicy, seenJobKey, appendToPipeline, appendToScanHistory, saveOrWarn, refreshListingKey, isOfferSeen, markOfferSeen, retainVerifiedListingIdentities, safePostingUrl, findBlacklistEntry, loadBlacklist, parseSinceDays, BROWSER_PROCESS_ENV, DATA_ROOT as SCAN_DATA_ROOT, PORTALS_PATH, PIPELINE_PATH, SCAN_HISTORY_PATH } from './scan.mjs';
 import { localToday } from './lib/local-today.mjs';
 import { normalizeEmploymentType } from './providers/_employment-type.mjs';
 import { boardTruncation } from './lib/board-truncation.mjs';
@@ -313,6 +314,7 @@ export function filterFingerprints(config) {
     content_filter: fp(config?.content_filter),
     domain_filter: fp(config?.domain_filter),
     employment_type_filter: fp(config?.employment_type_filter),
+    salary_filter: fp(config?.salary_filter),
   };
 }
 
@@ -334,7 +336,7 @@ export function changedFilterKeys(cp, fingerprints) {
   if (!cp?.filters) return [];
   const none = datasetFingerprint(null);
   return Object.keys(fingerprints).filter((k) => {
-    const saved = k === 'employment_type_filter' ? (cp.filters[k] ?? none) : cp.filters[k];
+    const saved = ['employment_type_filter', 'salary_filter'].includes(k) ? (cp.filters[k] ?? none) : cp.filters[k];
     return saved !== fingerprints[k];
   });
 }
@@ -1509,7 +1511,7 @@ export function sourcesWithoutEmploymentType(gate, sources, seedIds = []) {
   return blind;
 }
 
-export function passesFilters(job, { titleFilter, locationFilter, contentFilter, titleFilterConfig, companySlug, employmentTypeGate }) {
+export function passesFilters(job, { titleFilter, locationFilter, contentFilter, titleFilterConfig, companySlug, employmentTypeGate, salaryFilter }) {
   if (!titleFilter(job.title, companySlug)) return false;
   // job.url is passed so the location filter can fall back to the URL's own
   // location segment when the provider reports a rolled-up "N Locations" string;
@@ -1517,6 +1519,10 @@ export function passesFilters(job, { titleFilter, locationFilter, contentFilter,
   if (!locationFilter(job.location, job.url, job.title, job)) return false;
   if (contentFilter && !contentFilter(job.description, matchedTitleKeywords(job.title, titleFilterConfig))) return false;
   if (employmentTypeGate && !employmentTypeGate.keeps(job)) return false;
+  if (salaryFilter) {
+    enrichPostingTerms(job);
+    if (!salaryFilter(job.salary, job)) return false;
+  }
   return true;
 }
 
@@ -1799,6 +1805,7 @@ export async function runSeedScan(seedId, opts, ctx, seenUrls, label, idCaches, 
       if (dateClass === 'undated' && !opts.includeUndated) continue;
       if (!passesFilters(job, {
         titleFilter: opts.titleFilter,
+        salaryFilter: opts.salaryFilter,
         locationFilter: opts.locationFilter,
         contentFilter: opts.contentFilter,
         companySlug: entry.name,
@@ -2245,6 +2252,7 @@ async function main() {
   }
   // Attach filters to opts so runSeedScan can use them without extra parameters.
   opts.titleFilter = titleFilter;
+  opts.salaryFilter = buildSalaryFilter(config?.salary_filter);
   opts.locationFilter = locationFilter;
   opts.contentFilter = contentFilter;
   // Same block scan.mjs reads. A malformed one stops the sweep before any
@@ -2719,6 +2727,8 @@ async function main() {
       // job.title so a title-stated remote role survives a city-only location.
       if (!locationFilter(job.location, job.url, job.title, job)) continue;
       if (!contentFilter(job.description, matchedTitleKeywords(job.title, fullTitleFilterConfig))) { droppedContent++; count('droppedContent'); continue; }
+      enrichPostingTerms(job);
+      if (opts.salaryFilter && !opts.salaryFilter(job.salary, job)) continue;
       if (!employmentTypeGate.keeps(job)) {
         count('droppedEmploymentType');
         if (!normalizeEmploymentType(job.employmentType)) count('droppedEmploymentTypeUnknown');

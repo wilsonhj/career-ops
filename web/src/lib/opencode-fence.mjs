@@ -354,7 +354,7 @@ export function opencodeConfigDirectories(paths, cwd) {
  */
 export function readOpencodeConfigLayers({ env, cwd, paths }) {
   const files = [
-    ...["config.json", "opencode.json", "opencode.jsonc"].map((name) => path.join(paths.config, name)),
+    ...["config.json", "opencode.json", "opencode.jsonc"].map((name) => path.join(/* turbopackIgnore: true */ paths.config, name)),
     ...(paths.configFile ? [paths.configFile] : []),
     ...opencodeProjectDirs(cwd).flatMap((dir) => [path.join(dir, "opencode.jsonc"), path.join(dir, "opencode.json")]),
     ...opencodeConfigDirectories(paths, cwd).flatMap((dir) => [path.join(dir, "opencode.json"), path.join(dir, "opencode.jsonc")]),
@@ -708,7 +708,7 @@ export function prepareOpencodeFence({
 }) {
   assertOpencodeEnvSupported(env);
   assertOpencodeVersionSupported(binPath, env);
-  const folder = path.resolve(cwd);
+  const folder = path.resolve(/* turbopackIgnore: true */ cwd);
   const paths = opencodePaths(env, folder, platform);
   assertNoOpencodeManagedConfig({ managedDir, platform, ...(plists ? { plists } : {}) });
   assertNoOpencodeRemoteConfig({ env, paths });

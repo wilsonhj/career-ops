@@ -35,16 +35,18 @@ import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { flagValue, hasFlag, safeIntFlag, validateFlags } from './lib/cli-flags.mjs';
-import { sanitizeMarkdownField } from './scan.mjs';
+import { sanitizeMarkdownField, PORTALS_PATH, SCAN_HISTORY_PATH } from './scan.mjs';
 import { withPipelineLock } from './pipeline-lock.mjs';
 import { replaceUserFile } from './tracker-utils.mjs';
-import { scorePosting } from './lib/inbox-rank.mjs';
+import { loadYaml } from './lib/yaml-document.mjs';
+import { readOpportunities, evidenceKey } from './lib/opportunity-evidence.mjs';
+import { fitTargetsFromProfile, orderInbox, scorePosting } from './lib/inbox-rank.mjs';
 import { isMainModule } from './lib/is-main-module.mjs';
-import { getCareerOpsRoot, resolvePipelinePath } from './path-resolver.mjs';
+import { getCareerOpsRoot, getProfilePath, resolvePipelinePath } from './path-resolver.mjs';
 import { readRememberedCli } from './lib/agent-cli.mjs';
 import { resolveCliLaunch } from './lib/agent-launch.mjs';
 import { SCORE_MAX, SCORE_MIN } from './lib/score-action.mjs';
-import { entryLabels, pipelineEntries, pipelineSection, setEntryChecked, unescapeMarkdownField } from './lib/pipeline-md.mjs';
+import { entryLabels, entryPosting, isLabeledCell, pipelineEntries, pipelineSection, setEntryChecked, unescapeMarkdownField } from './lib/pipeline-md.mjs';
 
 const CAREER_OPS = dirname(fileURLToPath(import.meta.url));
 const DATA_ROOT = getCareerOpsRoot();
@@ -112,6 +114,9 @@ const USAGE = `
 
   node rank-pipeline.mjs [--limit N] [--url <url>] [--cli <name>] [--model <name>] [--dry-run]
 
+    --opportunities   read-only JSON shortlist with pay, equity and remote status. No LLM
+    --connections     include local LinkedIn connection counts with --opportunities
+    --confirm-employer  check public employer boards for up to 10 shortlisted roles
     --limit N     max entries to rank this run (default ${DEFAULT_LIMIT}, ceiling ${LIMIT_CEILING})
     --url <url>   rank only the first unranked row in the Pending section whose URL
                   cell is exactly <url> (exit 4 when there is none)
@@ -123,6 +128,7 @@ const USAGE = `
     CAREER_OPS_RANK_TIMEOUT_MS  per-call timeout (default ${DEFAULT_TIMEOUT_MS})
 `;
 const KNOWN_FLAGS = [
+  '--opportunities', '--connections', '--confirm-employer',
   '--limit',
   '--url',
   '--cli',
@@ -446,6 +452,57 @@ export function describeCliFailure(err, bin, timeoutMs) {
   return detail ? `${exit}: ${detail.slice(0, 200)}` : exit;
 }
 
+export function shortlist(text, profile, evidence, requestedUrl) {
+  const targets = fitTargetsFromProfile(profile);
+  const section = pipelineSection(text.split('\n'), 'pending');
+  const rows = [];
+  for (const entry of pipelineEntries(text)) {
+    if (entry.checked || (section && (entry.index < section.start || entry.index >= section.end))) continue;
+    const job = entryPosting(entry);
+    if (!job || (requestedUrl && job.url !== requestedUrl)) continue;
+    const labels = entryLabels(entry);
+    const pay = entry.cells[4] && !isLabeledCell(entry.cells[4]) ? entry.cells[4] : '';
+    const data = evidence.get(evidenceKey(job.url));
+    const fit = scorePosting({ title: job.role, location: job.location, pay, rankStamp: labels.rank, evidence: data }, targets);
+    rows.push({ url: job.url, company: job.company, title: job.role, location: job.location, pay,
+      postedAt: labels.posted, fit, sources: data?.sources, via: data?.via });
+  }
+  return orderInbox(rows);
+}
+
+async function showOpportunities(args, limit) {
+  const profile = existsSync(getProfilePath()) ? loadYaml(readFileSync(getProfilePath(), 'utf8')) : {};
+  const rows = shortlist(readFileSync(PIPELINE_PATH, 'utf8'), profile, readOpportunities(PIPELINE_PATH),
+    flagValue(args, '--url')?.trim()).slice(0, Math.min(limit, LIMIT_CEILING));
+  if (hasFlag(args, '--connections')) {
+    const { parseConnections, companyTokens, matchCompany, secondDegreeSearchUrl } = await import('./linkedin-join.mjs');
+    const file = join(DATA_ROOT, 'data', 'Connections.csv');
+    const connections = existsSync(file) ? parseConnections(readFileSync(file, 'utf8')).connections : null;
+    for (const row of rows) {
+      if (!row.company || ['LinkedIn', 'Wellfound', 'YC', 'Next Play'].includes(row.company)) continue;
+      const target = companyTokens(row.company);
+      row.referrals = { search: secondDegreeSearchUrl(row.company),
+        count: connections?.filter(c => ['strong', 'exact'].includes(matchCompany(c.tokens, target))).length ?? null };
+    }
+  }
+  if (hasFlag(args, '--confirm-employer')) {
+    const { confirmAtEmployer, makeBoardLister } = await import('./confirm-at-employer.mjs');
+    const portalsText = existsSync(PORTALS_PATH) ? readFileSync(PORTALS_PATH, 'utf8') : '';
+    const list = makeBoardLister();
+    const cache = new Map();
+    const listBoard = (url, company) => {
+      if (!cache.has(url)) cache.set(url, list(url, company));
+      return cache.get(url);
+    };
+    for (const row of rows.slice(0, 10)) {
+      if (!/^https?:/.test(row.url) || ['LinkedIn', 'Wellfound', 'YC', 'Next Play'].includes(row.company)) continue;
+      row.employerCheck = await confirmAtEmployer(row, { portalsText, historyPath: SCAN_HISTORY_PATH, listBoard, candidates: () => [] });
+    }
+  }
+  console.log(JSON.stringify(rows, null, 2));
+  return 0;
+}
+
 async function main(args) {
   if (hasFlag(args, '--help') || hasFlag(args, '-h')) {
     console.log(USAGE);
@@ -461,6 +518,14 @@ async function main(args) {
   }
   if (hasFlag(args, '--url') && !flagValue(args, '--url')?.trim()) {
     console.error('--url needs the posting URL of a pending row.');
+    return 1;
+  }
+  if (hasFlag(args, '--opportunities')) {
+    if (!existsSync(PIPELINE_PATH)) { console.log('[]'); return 0; }
+    return showOpportunities(args, limit);
+  }
+  if (hasFlag(args, '--connections') || hasFlag(args, '--confirm-employer')) {
+    console.error('--connections and --confirm-employer require --opportunities');
     return 1;
   }
   const model = flagValue(args, '--model');

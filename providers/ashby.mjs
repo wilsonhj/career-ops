@@ -12,6 +12,7 @@
 // requests out to dodge rate-limiting).
 // Diagnosis: https://github.com/career-ops-hq/career-ops/pull/755
 import { fetchJsonWithRetry, fetchTextWithRetry, providerInfo } from './_http.mjs';
+import { normalizeEquity, parseEquity, payBand } from '../lib/opportunity-evidence.mjs';
 import { coerceId } from './_ids.mjs';
 import { safeEncodeURIComponent } from './_safe-url.mjs';
 import { departmentTeamFields } from './_department-team.mjs';
@@ -198,6 +199,36 @@ export function parseCompensation(job) {
     ...(period ? { period } : {}),
     ...(posted ? { posted } : {}),
   };
+}
+
+// Preserve the tier relationship. A salary in one zone and an ownership
+// percentage in another must never become one synthetic package.
+/** @param {any} job */
+export function ashbyEvidence(job) {
+  const comp = job?.compensation;
+  if (!comp) return {};
+  const raw = Array.isArray(comp.compensationTiers) && comp.compensationTiers.length
+    ? comp.compensationTiers : [{ components: comp.summaryComponents }];
+  const payTiers = raw.slice(0, 40).flatMap(/** @param {any} tier */ tier => {
+    const parts = Array.isArray(tier?.components) ? tier.components : [];
+    const shares = parts.find(/** @param {any} part */ part => part?.compensationType === 'EquityPercentage');
+    const summary = parseEquity(shares?.summary) ?? parseEquity(tier?.tierSummary)
+      ?? (raw.length === 1 ? parseEquity(comp.compensationTierSummary) : undefined);
+    const equity = shares?.minValue === 0 && shares?.maxValue === 0 ? { status: 'none' }
+      : normalizeEquity({ minPct: shares?.minValue, maxPct: shares?.maxValue ?? null })
+        ?? summary ?? (shares ? { status: 'offered' } : undefined);
+    const name = tier?.title ?? tier?.name;
+    const label = typeof name === 'string' ? name.trim().slice(0, 100) : '';
+    const bonus = parts.some(/** @param {any} part */ part => part?.compensationType === 'Bonus');
+    const salaries = parts.filter(/** @param {any} part */ part => part?.compensationType === 'Salary');
+    return (salaries.length ? salaries : [null]).map(/** @param {any} part */ part => {
+      const salary = part && parseCompensation({ compensation: { compensationTiers: [{ components: [part] }] } });
+      return { label, ...(salary && { pay: payBand(salary, 'base') }), ...(equity && { equity }), ...(bonus && { bonus }) };
+    });
+  });
+  const equity = payTiers.length === 1 ? payTiers[0].equity : undefined;
+  return { payBasis: 'base', ...(equity && { equity }),
+    ...(payTiers.some(/** @param {any} t */ t => t.pay || t.equity || t.bonus) && { payTiers }) };
 }
 
 const ALLOWED_ASHBY_HOSTS = new Set(['api.ashbyhq.com']);
@@ -659,6 +690,7 @@ export default {
         // content_filter / visa_filter.
         description: typeof j.descriptionPlain === 'string' ? j.descriptionPlain : '',
         salary: parseCompensation(j),
+        ...ashbyEvidence(j),
         postedAt: toEpochMs(j.publishedAt),
         ...workplaceField(j.workplaceType),
         // "FullTime" | "PartTime" | "Intern" | "Contract" | "Temporary".
