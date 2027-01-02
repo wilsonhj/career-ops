@@ -180,7 +180,7 @@ async function resolveCollectionId(entry, ctx, careersUrl) {
 }
 
 /**
- * `{min, max, currency}` shape scan.mjs's salary_filter consumes, or null
+ * `{min?, max?, currency}` shape scan.mjs's salary_filter consumes, or null
  * when there's no usable figure. A non-year compensation_period
  * (hourly/monthly/etc.) is treated as "no usable annual figure".
  */
@@ -193,8 +193,9 @@ function getroSalary(job) {
   const max = Number.isFinite(maxCents) && maxCents > 0 ? maxCents / 100 : null;
   if (min === null && max === null) return null;
   const currency = typeof job?.compensation_currency === 'string' ? job.compensation_currency.trim() : '';
-  return { min: min ?? max, max: max ?? min, currency,
-    ...(period && { period, posted: { ...(min !== null && { min }), ...(max !== null && { max }) } }) };
+  // When the period is unknown, the evidence reader uses these bounds directly.
+  const bounds = { ...(min !== null && { min }), ...(max !== null && { max }) };
+  return { ...bounds, currency, ...(period && { period, posted: bounds }) };
 }
 
 /** All known locations joined (not just the first), plus a "Remote" tag when work_mode says so. */

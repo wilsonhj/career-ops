@@ -361,13 +361,26 @@ test('board posting identities distinguish job paths without tracking or trailin
   }
 });
 
-test('Getro omits as-posted bounds without a source period', async () => {
+test('Getro preserves one-sided pay through pipeline storage without guessing a period', async t => {
   const { default: getro } = await import('../providers/getro.mjs');
-  const [job] = await getro.fetch({ name: 'Demo', careers_url: 'https://jobs.example.org', getro_collection: 1 }, {
-    fetchJson: async () => ({ results: { count: 1, jobs: [{ ...base, compensation_amount_max_cents: 20000000 }] } }),
+  const rows = [
+    { ...base, compensation_amount_max_cents: 20_000_000 },
+    { ...base, url: 'https://example.org/2', title: 'ML Engineer', compensation_period: '', compensation_amount_min_cents: 18_000_000 },
+    { ...base, url: 'https://example.org/3', title: 'AI Architect', compensation_period: 'year', compensation_amount_max_cents: 31_000_000 },
+  ];
+  const jobs = await getro.fetch({ name: 'Demo', careers_url: 'https://jobs.example.org', getro_collection: 1 }, {
+    fetchJson: async () => ({ results: { count: rows.length, jobs: rows.map(row => ({ ...row, compensation_currency: 'USD' })) } }),
   });
-  assert.equal(job.salary.max, 200000);
-  assert.equal(job.salary.posted, undefined);
+  const pipelinePath = join(sandbox(t), 'data/pipeline.md');
+  await appendToPipeline(jobs, { pipelinePath, scanHistoryPath: pipelinePath + '.tsv', historyPolicy: {} });
+  const evidence = readOpportunities(pipelinePath);
+  const unknown = { currency: 'USD', period: 'unknown', basis: 'unknown' };
+  assert.deepEqual(evidence.get(rows[0].url).pay, { ...unknown, max: 200000 });
+  assert.deepEqual(evidence.get(rows[1].url).pay, { ...unknown, min: 180000 });
+  assert.deepEqual(evidence.get(rows[2].url).pay, { ...unknown, period: 'year', max: 310000 });
+  assert.equal(jobs[0].salary.posted, undefined);
+  assert.equal(jobs[1].salary.posted, undefined);
+  assert.deepEqual(jobs[2].salary.posted, { max: 310000 });
 });
 
 test('Next Play annualizes structured rates and retains one-sided original amounts', async () => {
@@ -426,6 +439,15 @@ for (const url of ['https://wellfound.com/jobs/123-demo', 'https://www.linkedin.
   });
 }
 
+test('a labelled LinkedIn link keeps its explicit title below a standalone location', () => {
+  const url = 'https://www.linkedin.com/jobs/view/123456789';
+  for (const location of ['United States (Remote)', 'Dallas, TX']) {
+    const text = location + '\nAI Engineer <' + url + '>';
+    const jobs = alertOffers(planJobImport(text, '').added, text);
+    assert.deepEqual(jobs.map(j => [j.url, j.title, j.location]), [[url, 'AI Engineer', location]]);
+  }
+});
+
 test('MIME transfer encoding is discarded before collecting fields', async () => {
   const { decodeBase64Parts } = await import('../lib/linkedin-import.mjs');
   const body = 'AI Engineer\nAcme\nUS (Remote)\nhttps://wellfound.com/jobs/123-demo';
@@ -457,6 +479,15 @@ test('conflicting base amounts leave later equity and an independent total intac
   const both = payFromCard([...lines, 'Total compensation: $310K per year']);
   assert.equal(both.salary.min, 310000);
   assert.equal(both.basePay, undefined);
+});
+
+test('inline markup alone cannot hide labeled compensation or equity', () => {
+  for (const tag of ['em', 'i', 'mark', 'custom-pay']) {
+    const job = enrichPostingTerms({ description: '<' + tag + '>Annual total compensation: $315K per year</' + tag + '>' });
+    assert.equal(job.salary?.min, 315000, tag);
+    assert.equal(job.payBasis, 'total');
+  }
+  assert.equal(enrichPostingTerms({ description: '<small>Equity: 0.25%</small>' }).equity?.minPct, 0.25);
 });
 
 test('HTML descriptions preserve labeled pay and equity on separate lines', () => {

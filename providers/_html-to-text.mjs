@@ -234,7 +234,9 @@ export function htmlToText(content) {
  * @param {boolean} [keepLinks]
  */
 export function htmlToLines(content, keepLinks = false) {
-  if (!/<!--|<(?:a|p|br|div|span|b|strong|li|table|td|html|body|section|script|style|h[1-6])\b/i.test(content)) return content;
+  // Accept any tag name, including inline and custom elements. Require a
+  // tag delimiter so plain-text labels such as "Engineer <https://…>" survive.
+  if (!/<(?:[!?]|\/?[a-z][\w.:-]*(?:\s|\/?>))/i.test(content)) return content;
   let href = '';
   const markup = stripMediaBlocks(stripHtmlComments(content));
   const parts = [];
