@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { appendToPipeline, buildSalaryFilter } from '../scan.mjs';
 import { enrichPostingTerms, payFromCard } from '../lib/posting-terms.mjs';
@@ -407,7 +408,7 @@ test('rescuing a title miss cannot bypass the annual total floor', t => {
     'provider.fetch = async () => ' + JSON.stringify(fixtures) + ';',
     'globalThis.fetch = async () => { throw new Error("Unexpected request"); };',
   ].join('\n'));
-  execFileSync(process.execPath, ['--import', preload, 'scan.mjs'], {
+  execFileSync(process.execPath, ['--import', pathToFileURL(preload).href, 'scan.mjs'], {
     cwd: root, env: { PATH: process.env.PATH, HOME: dir, CAREER_OPS_ROOT: dir }, timeout: 20000,
   });
   const pipeline = readFileSync(join(dir, 'data/pipeline.md'), 'utf8');
