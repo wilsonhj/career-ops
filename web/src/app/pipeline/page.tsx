@@ -163,7 +163,7 @@ async function withInboxFit(jobs: InboxJob[]): Promise<{ jobs: InboxJob[]; error
   let targets;
   try {
     targets = loadFitTargets();
-    if (targets.preference) evidenceFor = await loadOpportunityReader();
+    if (targets.preference) evidenceFor = await loadOpportunityReader(careerOpsRoot());
   } catch (error) {
     return { jobs, error: (error as Error).message };
   }

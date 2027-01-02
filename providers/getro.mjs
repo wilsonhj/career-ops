@@ -193,8 +193,8 @@ function getroSalary(job) {
   const max = Number.isFinite(maxCents) && maxCents > 0 ? maxCents / 100 : null;
   if (min === null && max === null) return null;
   const currency = typeof job?.compensation_currency === 'string' ? job.compensation_currency.trim() : '';
-  return { min: min ?? max, max: max ?? min, currency, ...(period && { period }),
-    posted: { ...(min !== null && { min }), ...(max !== null && { max }) } };
+  return { min: min ?? max, max: max ?? min, currency,
+    ...(period && { period, posted: { ...(min !== null && { min }), ...(max !== null && { max }) } }) };
 }
 
 /** All known locations joined (not just the first), plus a "Remote" tag when work_mode says so. */

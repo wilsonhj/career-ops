@@ -172,7 +172,17 @@ export function admitPluginJobs(found, { id, jobPostings = false, pipelineUrls =
   // scan.mjs. A pending entry always is, and with no window every entry is.
   const pinned = new Set([...pipelineUrls].filter((url) => gate.isSeen({ url })));
   const { admitted } = gate.partition(newPipelineJobs(found, pinned).map(j => ({ ...j, source: `plugin:${id}` })));
-  return { jobs: admitted, counts: gate.counts };
+  // Use the same posting identity for enrichment as for deduplication.
+  // The writer rechecks the pending URL under the pipeline lock.
+  const repeats = [];
+  if (jobPostings && pipelineUrls.size) {
+    const queued = new Map([...pipelineUrls].map(url => [canonicalJobKey(url) || url, url]));
+    for (const job of found) {
+      const url = queued.get(canonicalJobKey(job.url) || job.url);
+      if (url) repeats.push({ ...job, url, source: 'plugin:' + id });
+    }
+  }
+  return { jobs: admitted, counts: gate.counts, repeats };
 }
 
 /** Frozen, read-only view of the user's tracker for `export` hooks. No file handle. */
@@ -296,14 +306,10 @@ async function cmdRun(args) {
       process.exit(1);
     }
     const found = results.filter(r => r.ok && Array.isArray(r.result)).flatMap(r => r.result).map(sanitizeJob).filter(Boolean);
-    const { jobs, counts } = admitPluginJobs(found, admissionOptions);
+    const { jobs, counts, repeats } = admitPluginJobs(found, admissionOptions);
     const skipped = formatSkipCounts(counts);
     console.log(`${id} ${hook}: ${found.length} found, ${jobs.length} new${skipped ? ` (skipped: ${skipped})` : ''}.`);
     if (dryRun) { jobs.slice(0, 20).forEach(j => console.log(`  • ${j.title} — ${j.url}`)); console.log('(--dry-run: pipeline not written)'); return; }
-    // Include observations of existing URLs. appendToPipeline checks again
-    // under lock that an observation still belongs to a pending job.
-    const repeats = manifest.jobPostings ? found.filter(j => admissionOptions.pipelineUrls.has(j.url))
-      .map(j => ({ ...j, source: 'plugin:' + id })) : [];
     if (jobs.length || repeats.length) {
       const written = [];
       const added = await appendToPipeline(jobs, { pipelinePath: PIPELINE_PATH, enrichOnly: repeats,

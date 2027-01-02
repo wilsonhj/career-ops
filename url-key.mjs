@@ -357,6 +357,10 @@ function foldHostname(host) {
 // Extractors are keyed on the DOMAIN, never on the path: `/jobs/view/{id}` is
 // also Workable's employer-board shape, where it means something else.
 const AGGREGATOR_POSTING_ID = {
+  // The whole job path segment identifies the posting. Ignore tracking
+  // queries, but do not guess at an ID by splitting a hyphenated slug.
+  'nextplay.so': (u) => /^\/jobs?\/([\w-]+)\/?$/i.exec(u.pathname)?.[1] ?? null,
+  'speedrun-talent-network.com': (u) => /^\/jobs\/([\w-]+)\/?$/i.exec(u.pathname)?.[1] ?? null,
   // Match the reference decoding in liveness-api.mjs: one URI decode plus
   // the detail page's special twice-encoded slash, never a second full decode.
   'arbeitsagentur.de': (u) => {

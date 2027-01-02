@@ -351,7 +351,7 @@ export async function validatePortalsConfig(config, { providerIds = new Set() } 
     add(errors, 'salary_filter.basis', 'must be base or total');
   }
   if (config.salary_filter?.basis === 'total' && !config.salary_filter.min_by_currency &&
-      !/^[a-z]{3}$/i.test(config.salary_filter.currency ?? '')) {
+      (typeof config.salary_filter.currency !== 'string' || !/^[a-z]{3}$/i.test(config.salary_filter.currency.trim()))) {
     add(errors, 'salary_filter.currency', 'total requires a currency or min_by_currency');
   }
 

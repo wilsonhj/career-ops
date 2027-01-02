@@ -158,6 +158,16 @@ try {
     },
   });
 
+  // The reference plugin uses the alert subject even when a digest contains
+  // other card-shaped text. Detailed cards belong to the import flow.
+  const { jobs: subjectJobs } = await runIngest({
+    card: makeMsg('card', 'Principal Engineer at Stripe',
+      'AI Engineer\nAcme\nRemote, US\nBase salary: $250K per year\nhttps://wellfound.com/jobs/1234-demo'),
+  });
+  if (subjectJobs[0]?.title === 'Principal Engineer' && subjectJobs[0]?.salary === undefined) {
+    pass('the bundled Gmail seed preserves the subject and its original job fields');
+  } else fail('a body card overrode the Gmail subject or introduced new salary fields');
+
   // Positive title filter resembling a real leadership filter (rejects "Job lead (email)").
   const leadershipFilter = (candidates) =>
     candidates.filter(c => /\b(vice president|regional lead|engineering manager)\b/i.test(c.title));

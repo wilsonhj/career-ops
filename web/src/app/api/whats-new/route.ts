@@ -101,7 +101,7 @@ export async function GET(req: Request) {
       offerLimit: Number.POSITIVE_INFINITY,
     });
     const targets = loadFitTargets();
-    const evidence = targets.preference ? await loadOpportunityReader() : undefined;
+    const evidence = targets.preference ? await loadOpportunityReader(careerOpsRoot()) : undefined;
     const offers = rankOffers(pool, targets, offerLimit, evidence);
     return Response.json({ offers, count });
   } catch (err) {

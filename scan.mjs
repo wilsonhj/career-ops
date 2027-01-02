@@ -59,7 +59,7 @@ import { randomUUID } from 'crypto';
 import { fileURLToPath } from 'url';
 import path from 'path';
 import { enrichPostingTerms } from './lib/posting-terms.mjs';
-import { saveOpportunities, payBand, evidenceKey } from './lib/opportunity-evidence.mjs';
+import { saveOpportunities, payBand, evidenceKey, evidencePath } from './lib/opportunity-evidence.mjs';
 import { loadYaml } from './lib/yaml-document.mjs';
 
 import { makeHttpCtx } from './providers/_http.mjs';
@@ -4864,7 +4864,10 @@ export async function appendToPipeline(offers, {
     const queued = new Set(pipelineEntries(text).filter(e => !e.checked && !e.expired)
       .map(e => evidenceKey(entryUrl(e))).filter(Boolean));
     const accepted = new Set(fresh);
-    saveOpportunities(pipelinePath, [...offers, ...enrichOnly].filter(o => accepted.has(o) || queued.has(evidenceKey(o.url))), atomicWriteFile);
+    // Keep enrichment-only retries under the lock, but never lose a fresh
+    // posting because the optional evidence file is unreadable or unwritable.
+    await saveOrWarn(evidencePath(pipelinePath), () => saveOpportunities(pipelinePath,
+      [...offers, ...enrichOnly].filter(o => accepted.has(o) || queued.has(evidenceKey(o.url))), atomicWriteFile));
     if (fresh.length === 0) return 0;
     // formatPipelineOffer returns '' for an offer with no safe http(s) URL. The
     // filter is belt-and-braces: offersMissingFromPipeline already drops those
@@ -4960,8 +4963,8 @@ export async function appendToScanHistory(offers, date, status = 'added', {
 }
 
 /**
- * For a file written after the postings are in the pipeline: when it cannot be
- * written, warn and go on, so the run still reports the postings it saved.
+ * A secondary file failing to save must not block the pipeline write or
+ * prevent the run from reporting the postings it saved.
  *
  * @param {string} file - Named in the warning.
  * @param {() => unknown} save
@@ -6787,7 +6790,7 @@ async function main() {
         // for a posting this scan would otherwise keep, so it enters history
         // with its real posted date. A posting already seen, or one the salary,
         // workplace, or employment-type filter drops below, is not read.
-        if (!titleMissed) enrichPostingTerms(job);
+        enrichPostingTerms(job);
         if (!titleMissed && !isOfferSeen(job, seenUrls, dedupSnapshot.identityPromotableUrls)
           && salaryFilter(job.salary, job) && workplaceFilter(job.workplaceType) && employmentTypeFilter(job.employmentType)) {
           await enrichUndatedPosting(provider, job, ctx);

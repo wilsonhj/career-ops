@@ -68,7 +68,7 @@ node linkedin-watch.mjs --dir data/linkedin-alerts --dry-run
 node plugins.mjs run gmail --dry-run
 ```
 
-Remove `--dry-run` to save jobs. The folder reader processes .eml, .txt and .mbox files and moves processed files aside. The bundled Gmail plugin requires the existing Gmail OAuth configuration and a selected label. Pasting and the folder reader work offline.
+Remove `--dry-run` to save jobs. The folder reader processes .eml, .txt and .mbox files and moves processed files aside. Use paste or the folder reader to extract salary and equity from cards offline. The bundled Gmail plugin imports job links and titles from a selected label using the existing Gmail OAuth configuration. It does not extract compensation.
 
 For referrals, place your LinkedIn connections export in `data/Connections.csv`. The optional `--connections` flag returns matching counts and a people-search link. Missing export data yields a null count. The dashboard referral link opens LinkedIn only when clicked. To request public employer checks for up to ten jobs, run `node rank-pipeline.mjs --opportunities --confirm-employer`. It can contact employer ATS APIs and reports possible matches without rewriting the queue.
 

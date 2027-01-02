@@ -8,7 +8,8 @@ export function opportunityPreference(profile, floor) {
 }
 
 function remoteStatus(title, location, evidence) {
-  const text = [location, evidence.location, title].filter(Boolean).join(' · ');
+  const text = [location, evidence.location, title].filter(Boolean).join(' · ')
+    .replace(/\bno travel[- ]required\b/gi, '');
   if (['onsite','hybrid'].includes(evidence.workplaceType) ||
       /\b(hybrid|on[- ]?site|in[- ]office|no remote|not remote|remote[- ]friendly|travel[- ]required)\b/i.test(text) ||
       evidence.requiresTravel) return 'Travel or office';
@@ -30,7 +31,7 @@ function roleMatch(title) {
   if (/\b(?:sales|GTM|account executive|recruiter|intern|junior|marketing|support engineer|manager|head of|director|strategist)\b/i.test(title)) return false;
   if (/^FDE\b/.test(title)) return true;
   return /\b(?:engineers?|engineering|architects?|technical staff|developers?)\b/i.test(title) &&
-    /\b(?:AI|ML|LLMs?|agents?|agentic|machine learning|inference|evals?|generative AI|GenAI|forward[- ]deployed|FDE)\b/i.test(title);
+    /\b(?:AI|artificial intelligence|ML|LLMs?|agents?|agentic|machine learning|inference|evals?|generative AI|GenAI|forward[- ]deployed|FDE)\b/i.test(title);
 }
 
 function money(n, currency) {

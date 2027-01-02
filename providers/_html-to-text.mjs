@@ -228,6 +228,46 @@ export function htmlToText(content) {
 }
 
 /**
+ * Keep block boundaries for line-oriented fields. In an alert, put each
+ * anchor destination after its label so it closes just that card.
+ * @param {string} content
+ * @param {boolean} [keepLinks]
+ */
+export function htmlToLines(content, keepLinks = false) {
+  if (!/<!--|<(?:a|p|br|div|span|b|strong|li|table|td|html|body|section|script|style|h[1-6])\b/i.test(content)) return content;
+  let href = '';
+  const markup = stripMediaBlocks(stripHtmlComments(content));
+  const parts = [];
+  let offset = 0;
+  for (const match of markup.matchAll(HTML_TAG_RE)) {
+    const tag = match[0];
+    const label = markup.slice(offset, match.index);
+    // A displayed URL is a label, not a second card boundary or destination.
+    parts.push(href ? label.replace(/https?:\/\/\S+/gi, '') : label);
+    offset = match.index + tag.length;
+    if (keepLinks && /^<a\b/i.test(tag)) {
+      // Consume each attribute once, including bare values. An href
+      // inside another attribute's quoted text is not the destination.
+      href = '';
+      for (const [, name, double, single, bare] of tag.matchAll(/\s([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+        if (name.toLowerCase() === 'href') {
+          href = double ?? single ?? bare ?? '';
+          break;
+        }
+      }
+      parts.push('\n');
+    } else if (keepLinks && /^<\/a\b/i.test(tag)) {
+      parts.push('\n', href, '\n');
+      href = '';
+    } else {
+      parts.push(/^<\/?(?:p|br|div|li|tr|td|section|h[1-6])\b/i.test(tag) ? '\n' : ' ');
+    }
+  }
+  parts.push(markup.slice(offset));
+  return parts.join('').split(/\r?\n/).map(htmlToText).filter(Boolean).join('\n');
+}
+
+/**
  * Collapse a markup fragment to its visible text.
  * Comments are stripped FIRST: the anchor bodies carry `<!-- d ico postulez -->`
  * between the title and a spacer image, and a naive tag strip would leave the

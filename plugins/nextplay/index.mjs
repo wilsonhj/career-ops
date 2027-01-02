@@ -1,10 +1,12 @@
-// Streamable HTTP, JSON mode. No profile writes, messaging, bulk export or
+// Streamable HTTP, JSON or SSE. No profile writes, messaging, bulk export or
 // automatic pagination. An authorized OAuth client supplies a short-lived
 // access token for this exact resource. Never accept browser session cookies.
 import { payFromCard } from '../../lib/posting-terms.mjs';
-import { normalizeEquity, payBand } from '../../lib/opportunity-evidence.mjs';
+import { HOURS_PER_YEAR } from '../../lib/comp-fields.mjs';
+import { normalizeEquity, parseEquity, payBand } from '../../lib/opportunity-evidence.mjs';
 
 const endpoint = 'https://nextplay.so/mcp';
+const periodsPerYear = { year: 1, month: 12, week: 52, day: 260, hour: HOURS_PER_YEAR };
 const string = v => typeof v === 'string' ? v.trim().slice(0, 250) : '';
 
 export function nextPlayJob(raw) {
@@ -17,13 +19,21 @@ export function nextPlayJob(raw) {
   try { url = new URL(link); } catch { return null; }
   if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
   const remote = raw?.remote === true || raw?.is_remote === true;
-  const pay = payFromCard([string(raw?.salary), string(raw?.compensation), string(raw?.equity)]);
-  const band = payBand(raw?.compensation, raw?.compensation?.basis) ?? payBand(raw?.salary, raw?.salary?.basis);
+  const pay = payFromCard([string(raw?.salary), string(raw?.compensation)]);
+  const salary = payBand(raw?.salary, raw?.salary?.basis);
+  const band = payBand(raw?.compensation, raw?.compensation?.basis) ?? salary;
+  if (band?.basis === 'total' && salary?.basis === 'base') pay.basePay = salary;
   if (band) {
-    pay.salary = band;
+    const { min, max, currency, period } = band;
+    const scale = periodsPerYear[period];
+    const posted = { ...(min && { min }), ...(max && { max }) };
+    pay.salary = scale ? {
+      currency, period, posted,
+      ...(min && { min: min * scale }), ...(max && { max: max * scale }),
+    } : { currency, ...posted };
     pay.payBasis = band.basis;
   }
-  const equity = normalizeEquity(raw?.equity);
+  const equity = normalizeEquity(raw?.equity) ?? parseEquity(string(raw?.equity));
   return {
     title, company, url: url.href,
     location: remote && !/\bremote\b/i.test(location) ? [location, 'Remote'].filter(Boolean).join(', ') : location,
@@ -45,6 +55,33 @@ function resultRows(result) {
   return jobs;
 }
 
+// A stream can carry notifications before the reply and remain open after
+// it. Returning from the loop cancels the reader once we have our response.
+async function rpcReply(response, id) {
+  if (!/^text\/event-stream\b/i.test(response.headers?.get('content-type') || '')) return response.json();
+  let pending = '';
+  let endedWithCR = false;
+  let data = [];
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    // A CRLF can straddle two reads. Count it as a single line ending.
+    const text = endedWithCR && chunk.startsWith('\n') ? chunk.slice(1) : chunk;
+    endedWithCR = chunk.endsWith('\r');
+    const lines = text.split(/\r\n?|\n/);
+    lines[0] = pending + lines[0];
+    pending = lines.pop();
+    for (const line of lines) {
+      if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+      if (line || !data.length) continue;
+      const message = data.join('\n');
+      data = [];
+      if (!message) continue;
+      const payload = JSON.parse(message);
+      if (payload?.id === id && !payload.method) return payload;
+    }
+  }
+  throw new Error('Next Play stream ended without a matching response.');
+}
+
 export default {
   async search(query, ctx) {
     const token = ctx.env.NEXTPLAY_ACCESS_TOKEN;
@@ -57,8 +94,8 @@ export default {
         maxBytes: 2_000_000,
       });
       if (!response.ok) throw new Error('Next Play MCP returned HTTP ' + response.status + ' at ' + method);
-      if (id === undefined) { await response.text(); return; }
-      const payload = await response.json();
+      if (id === undefined) { await response.body?.cancel(); return; }
+      const payload = await rpcReply(response, id);
       if (payload?.id !== id || payload.error || !payload.result) throw new Error('Next Play MCP failed at ' + method);
       const session = response.headers?.get('mcp-session-id');
       if (session) headers['Mcp-Session-Id'] = session;

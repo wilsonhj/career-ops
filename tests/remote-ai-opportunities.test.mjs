@@ -274,3 +274,265 @@ test('a country or timezone restriction requests review, and RSUs remain differe
   ]}]}});
   assert.equal(ashby.equity.maxPct,0.25);
 });
+
+test('an unusable evidence file warns without blocking queue writes or duplicating retries', async t => {
+  const dir = sandbox(t);
+  const pipelinePath = join(dir, 'data/pipeline.md');
+  const opts = { pipelinePath, scanHistoryPath: join(dir, 'data/history.tsv'), historyPolicy: {} };
+  const badFile = evidencePath(pipelinePath);
+  writeFileSync(badFile, 'broken json\n');
+  const warnings = [];
+  t.mock.method(console, 'warn', msg => warnings.push(msg));
+  const job = { ...base, salary };
+  assert.equal(await appendToPipeline([job], opts), 1);
+  assert.equal(await appendToPipeline([], { ...opts, enrichOnly: [job] }), 0);
+  assert.equal(readFileSync(pipelinePath, 'utf8').split(base.url).length, 2);
+  assert.equal(readFileSync(badFile, 'utf8'), 'broken json\n');
+  assert.equal(warnings.filter(msg => msg.includes('opportunity-evidence.jsonl')).length, 2);
+  writeFileSync(badFile, '');
+  await appendToPipeline([], { ...opts, enrichOnly: [job] });
+  assert.equal(readOpportunities(pipelinePath).get(base.url).pay.min, salary.min);
+});
+
+test('Next Play accepts chunked SSE, ignores unrelated messages and stops at the matching result', async () => {
+  const results = [null, { protocolVersion: '2025-06-18' },
+    { tools: [{ name: 'search_jobs', inputSchema: { properties: { query: { type: 'string' } } } }] },
+    { structuredContent: { jobs: [base] } }];
+  const jobs = await nextplay.search('AI', { env: { NEXTPLAY_ACCESS_TOKEN: 'fixture' },
+    fetch: async (_, { body }) => {
+      const { id } = JSON.parse(body);
+      if (!id) return new Response(null, { status: 202 });
+      const stream = new ReadableStream({
+        start(controller) {
+          for (const line of [': ping\r\ndata: {"id":99,"result":{}}\r\n\r', '\ndata: {"id":', id + ',\r\n',
+            'data: "result":' + JSON.stringify(results[id]) + '}\r\n\r\n']) {
+            controller.enqueue(new TextEncoder().encode(line));
+          }
+          controller.close();
+        },
+      });
+      return new Response(stream, { headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } });
+    },
+  });
+  assert.equal(jobs[0].url, base.url);
+});
+
+test('sparse evidence preserves qualifiers only for compatible bands and honors explicit changes', async t => {
+  const dir = sandbox(t);
+  const pipelinePath = join(dir, 'data/pipeline.md');
+  const opts = { pipelinePath, scanHistoryPath: join(dir, 'data/history.tsv'), historyPolicy: {} };
+  const save = async fields => {
+    await appendToPipeline([{ ...base, source: 'feed', ...fields }], opts);
+    return readOpportunities(pipelinePath).get(base.url);
+  };
+  await save({ salary, payBasis: 'total', equity: { minPct: 0.1, maxPct: 0.5 } });
+  const replay = await save({ salary: { ...salary, period: undefined }, equity: { status: 'offered' } });
+  assert.equal(replay.equity.maxPct, 0.5);
+  assert.equal(replay.pay.basis, 'total');
+  assert.equal(replay.pay.period, 'year');
+  const revised = await save({ salary: { ...salary, min: 180000 }, equity: { status: 'none' } });
+  assert.deepEqual(revised.equity, { status: 'none' });
+  assert.equal(revised.pay.basis, 'unknown');
+  assert.equal(revised.payBasis, undefined);
+});
+
+test('plugin repeats with tracking variants enrich the queued URL', async t => {
+  const pipelinePath = join(sandbox(t), 'data/pipeline.md');
+  const opts = { pipelinePath, scanHistoryPath: pipelinePath + '.tsv', historyPolicy: {} };
+  await appendToPipeline([base], opts);
+  const result = admitPluginJobs([{ ...base, url: base.url + '?utm_source=alert', salary, payBasis: 'total' }], {
+    id: 'fixture', jobPostings: true, pipelineUrls: new Set([base.url]),
+    gateOptions: { seen: new Set([base.url]), blacklist: new Map() },
+  });
+  assert.equal(result.jobs.length, 0);
+  await appendToPipeline([], { ...opts, enrichOnly: result.repeats });
+  assert.equal(readOpportunities(pipelinePath).get(base.url)?.pay.basis, 'total');
+});
+
+test('board posting identities distinguish job paths without tracking or trailing slash differences', async () => {
+  const { aggregatorPostingId } = await import('../url-key.mjs');
+  for (const host of ['nextplay.so', 'speedrun-talent-network.com']) {
+    const id = path => aggregatorPostingId('https://' + host + path);
+    assert.ok(id('/jobs/eng-1'));
+    assert.deepEqual(id('/jobs/eng-1/?ref=mail'), id('/jobs/eng-1'));
+    assert.notDeepEqual(id('/jobs/eng-1'), id('/jobs/eng-2'));
+    assert.equal(id('/jobs'), null);
+  }
+});
+
+test('Getro omits as-posted bounds without a source period', async () => {
+  const { default: getro } = await import('../providers/getro.mjs');
+  const [job] = await getro.fetch({ name: 'Demo', careers_url: 'https://jobs.example.org', getro_collection: 1 }, {
+    fetchJson: async () => ({ results: { count: 1, jobs: [{ ...base, compensation_amount_max_cents: 20000000 }] } }),
+  });
+  assert.equal(job.salary.max, 200000);
+  assert.equal(job.salary.posted, undefined);
+});
+
+test('Next Play annualizes structured rates and retains one-sided original amounts', async () => {
+  const { nextPlayJob } = await import('../plugins/nextplay/index.mjs');
+  for (const [period, min, expected] of [['hour', 100, 208000], ['month', 20000, 240000]]) {
+    const job = nextPlayJob({ ...base, compensation: { period, min, currency: 'USD', basis: 'base' } });
+    assert.equal(job.salary.min, expected);
+    assert.equal(job.salary.period, period);
+    assert.deepEqual(job.salary.posted, { min });
+    assert.equal(job.salary.max, undefined);
+  }
+});
+
+test('total currency validation trims codes consistently with the salary filter', async () => {
+  const { validatePortalsConfig } = await import('../validate-portals.mjs');
+  const invalid = async currency => (await validatePortalsConfig({
+    salary_filter: { ...config.salary_filter, currency },
+  })).errors.some(e => e.path === 'salary_filter.currency');
+  assert.equal(await invalid(' usd '), false);
+  assert.equal(await invalid('   '), true);
+});
+
+test('rescuing a title miss cannot bypass the annual total floor', t => {
+  const dir = sandbox(t);
+  const fixtures = [150000, 320000].map(pay => ({
+    ...base, title: 'Technical Staff ' + pay, url: base.url + pay,
+    description: 'Inference\nTotal compensation: $' + pay + ' per year',
+  }));
+  writeFileSync(join(dir, 'portals.yml'), JSON.stringify({
+    ...config, title_filter: { positive: ['Engineer'] },
+    content_filter: { rescue_title_misses: true, positive: ['Inference'] },
+    tracked_companies: [{name: 'Fixture', careers_url: 'https://job-boards.greenhouse.io/fixture'}],
+  }));
+  const preload = join(dir, 'provider.mjs');
+  writeFileSync(preload, [
+    'import provider from ' + JSON.stringify(new URL('providers/greenhouse.mjs', root).href) + ';',
+    'provider.fetchListing = undefined;',
+    'provider.fetch = async () => ' + JSON.stringify(fixtures) + ';',
+    'globalThis.fetch = async () => { throw new Error("Unexpected request"); };',
+  ].join('\n'));
+  execFileSync(process.execPath, ['--import', preload, 'scan.mjs'], {
+    cwd: root, env: { PATH: process.env.PATH, HOME: dir, CAREER_OPS_ROOT: dir }, timeout: 20000,
+  });
+  const pipeline = readFileSync(join(dir, 'data/pipeline.md'), 'utf8');
+  assert.ok(pipeline.includes(fixtures[1].url), pipeline);
+  assert.ok(!pipeline.includes(fixtures[0].url), pipeline);
+});
+
+for (const url of ['https://wellfound.com/jobs/123-demo', 'https://www.linkedin.com/jobs/view/123456789']) {
+  test('a title ending in a work mode stays a title on ' + new URL(url).hostname, () => {
+    const [job] = emailJobCards('AI Engineer (Remote)\nAcme\nRemote, US\n' + url);
+    assert.equal(job.title, 'AI Engineer (Remote)');
+    assert.equal(job.company, 'Acme');
+    assert.equal(job.location, 'Remote, US');
+    assert.equal(emailJobCards('AI Engineer (Remote)\n' + url)[0].title, 'AI Engineer (Remote)');
+  });
+}
+
+test('MIME transfer encoding is discarded before collecting fields', async () => {
+  const { decodeBase64Parts } = await import('../lib/linkedin-import.mjs');
+  const body = 'AI Engineer\nAcme\nUS (Remote)\nhttps://wellfound.com/jobs/123-demo';
+  const [job] = emailJobCards(decodeBase64Parts('Content-Transfer-Encoding: base64\n\n' + Buffer.from(body).toString('base64')));
+  assert.equal(job.title, 'AI Engineer');
+  assert.equal(job.company, 'Acme');
+});
+
+test('HTML cards preserve per-link pay without leaking across adjacent postings', () => {
+  const html = '<p>AI Engineer</p><p>Acme</p><p>US (Remote)</p><p><b>Base salary:</b> $250,000 per year</p>' +
+    '<a href="https://wellfound.com/jobs/123-demo">View job</a>' +
+    '<div>ML Engineer</div><div>Other</div><div>Remote, US</div>' +
+    '<a href="https://www.ycombinator.com/companies/other/jobs/abc123-role">Apply</a>' +
+    '<p>Staff AI Engineer</p><p>Three</p><p>Total compensation: $310K per year</p>' +
+    '<a href="https://www.linkedin.com/jobs/view/123456789">View job</a>';
+  const jobs = alertOffers(planJobImport(html, '').added, html);
+  assert.deepEqual(jobs.map(j => j.salary?.min), [310000, 250000, undefined]);
+  assert.deepEqual(jobs.map(j => j.title), ['Staff AI Engineer', 'AI Engineer', 'ML Engineer']);
+});
+
+test('HTML cards use the anchor destination even when another attribute contains a link', () => {
+  const [job] = emailJobCards('<p>AI Engineer</p><a title="old href=\'https://wellfound.com/jobs/777-old\'" href="https://wellfound.com/jobs/555-current">View job</a>');
+  assert.equal(job?.url, 'https://wellfound.com/jobs/555-current');
+});
+
+test('conflicting base amounts leave later equity and an independent total intact', () => {
+  const lines = ['Base salary: $210K per year', 'Base salary: $250K per year', 'No equity'];
+  assert.deepEqual(payFromCard(lines), { equity: { status: 'none' } });
+  const both = payFromCard([...lines, 'Total compensation: $310K per year']);
+  assert.equal(both.salary.min, 310000);
+  assert.equal(both.basePay, undefined);
+});
+
+test('HTML descriptions preserve labeled pay and equity on separate lines', () => {
+  const job = enrichPostingTerms({ description: '<p>Base salary: $250,000 per year</p><p>Equity: 0.1%</p>' });
+  assert.equal(job.salary?.min, 250000);
+  assert.equal(job.equity?.minPct, 0.1);
+});
+
+for (const [title, location] of [['Artificial Intelligence Engineer', 'Remote, US'], ['AI Engineer', 'Remote, US; no travel required']]) {
+  test(title + ' qualifies for US remote priority in ' + location, () => {
+    const evidence = { pay: { ...salary, min: 310000, max: 400000, basis: 'base' } };
+    const decision = location => scorePosting({ title, location, evidence }, targets).opportunity.label;
+    assert.equal(decision(location), 'Priority');
+    assert.equal(decision('Remote, US; travel required'), 'Secondary');
+  });
+}
+
+test('HTML alerts preserve unquoted links and ignore markup outside the visible card', () => {
+  const html = '<!-- https://www.linkedin.com/jobs/view/99999999 -->' +
+    '<p>AI Engineer</p><p>Acme</p><a href=https://wellfound.com/jobs/123-demo>Apply</a>';
+  assert.deepEqual(planJobImport(html, '').added.map(j => j.url), ['https://wellfound.com/jobs/123-demo']);
+  assert.deepEqual(emailJobCards(html).map(j => j.title), ['AI Engineer']);
+});
+
+test('a CR-delimited Next Play stream reports the matching RPC error', async () => {
+  await assert.rejects(nextplay.search('AI', {
+    env: { NEXTPLAY_ACCESS_TOKEN: 'fixture' },
+    fetch: async () => new Response('data: {"id":1,"error":{"code":-32602}}\r\r', {
+      headers: { 'Content-Type': 'text/event-stream' },
+    }),
+  }), /failed at initialize/);
+});
+
+test('a URL used as an anchor label cannot claim another posting’s salary', () => {
+  const target = 'https://wellfound.com/jobs/222-real';
+  const html = '<p>AI Engineer</p><p>Example, AI</p><p>Remote, US</p><p>Base salary: $250K per year</p>' +
+    '<a href="' + target + '"><b>https://wellfound.com/jobs/111-old</b></a>';
+  assert.deepEqual(emailJobCards(html).map(j => [j.url, j.company, j.location, j.salary?.min]),
+    [[target, 'Example, AI', 'Remote, US', 250000]]);
+});
+
+test('Next Play alert aliases join the original queued URL', () => {
+  const queued = 'https://nextplay.so/job/abc';
+  const alias = 'https://nextplay.so/jobs/abc/';
+  const text = 'AI Engineer\nAcme\nBase salary: $250K per year\n' + alias + '\n' + queued;
+  const plan = planJobImport(text, queued);
+  assert.equal(plan.added.length, 0);
+  assert.equal(plan.already.length, 1);
+  const [job] = alertOffers(plan.already, text);
+  assert.equal(job.url, queued);
+  assert.equal(job.sourceUrl, alias);
+  assert.equal(job.salary.min, 250000);
+});
+
+test('a partial repeat of a base band retains known terms alongside the total', async t => {
+  const pipelinePath = join(sandbox(t), 'data/pipeline.md');
+  const opts = { pipelinePath, scanHistoryPath: join(pipelinePath, '../history.tsv'), historyPolicy: {} };
+  const job = { ...base, source: 'feed' };
+  await appendToPipeline([{ ...job, salary: { ...salary, max: 330000 }, payBasis: 'total', basePay: salary }], opts);
+  await appendToPipeline([{ ...job, salary: { min: salary.min, max: salary.max }, payBasis: 'base' }], opts);
+  const row = readOpportunities(pipelinePath).get(base.url);
+  assert.equal(row.pay.basis, 'total');
+  assert.deepEqual(row.basePay, { ...salary, basis: 'base' });
+});
+
+test('Next Play keeps option values out of pay and preserves a separately quoted base', async () => {
+  const { nextPlayJob } = await import('../plugins/nextplay/index.mjs');
+  assert.equal(nextPlayJob({ ...base, equity: '$250K per year' }).salary, undefined);
+  const job = nextPlayJob({ ...base, equity: '0.5%', salary: { ...salary, basis: 'base' },
+    compensation: { ...salary, basis: 'total', max: 300000 } });
+  assert.deepEqual(job.basePay, { ...salary, basis: 'base' });
+  assert.equal(job.salary.max, 300000);
+  assert.equal(job.equity.maxPct, 0.5);
+});
+
+test('identical salary quotes do not create a second compensation tier', () => {
+  const quote = 'Base salary: $250K per year';
+  assert.equal(payFromCard([quote, quote]).salary?.min, 250000);
+  assert.equal(payFromCard([quote, 'Base salary: $210K per year', quote]).salary, undefined);
+});
